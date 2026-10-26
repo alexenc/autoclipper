@@ -1,0 +1,23 @@
+node_modules/
+videos/
+work/
+exports/
+tools/
+# Music audio is re-downloadable from the URLs in music/tracks.json (the licence record is kept).
+music/*
+!music/tracks.json
+# Stock clips are re-downloadable; library.json keeps source + licence per clip.
+stock/*
+!stock/library.json
+.env
+.env.*
+!.env.example
+# Local projects and their upload rules (org-specific).
+projects.json
+# Browser cookie exports for yt-dlp.
+*cookies*.txt
+# Local editor/agent settings.
+.claude/
+# OAuth tokens for the connected YouTube / TikTok accounts.
+.secrets/
+*.log

@@ -1,0 +1,128 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import YAML from 'yaml';
+import { ROOT } from './paths.js';
+
+/** A group of videos (e.g. one client or one show) shown together in the review UI. */
+export interface Project {
+  id: string;
+  name: string;
+  createdAt: string;
+  settings?: Partial<ProjectSettings>;
+}
+
+/**
+ * Per-project rules. Upload templates take {title}, {description}, {hashtags}, {project},
+ * {video} and {date}; the server always applies them, so an org's required format can't be skipped.
+ */
+export interface ProjectSettings {
+  /** Hashtags added to every upload (without #). */
+  hashtags: string[];
+  youtubeTitle: string;
+  youtubeDescription: string;
+  tiktokCaption: string;
+  /** Music bed level for this project's clips, in dB on top of the profile (each clip can add its own). */
+  musicLevelDb: number;
+}
+
+export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
+  hashtags: [],
+  youtubeTitle: '{title}',
+  youtubeDescription: '{description}\n\n{hashtags}',
+  tiktokCaption: '{title} {hashtags}',
+  musicLevelDb: 0,
+};
+
+export const MUSIC_LEVEL_RANGE_DB = 12;
+
+export function projectSettings(p: Project | null | undefined): ProjectSettings {
+  return { ...DEFAULT_PROJECT_SETTINGS, ...(p?.settings ?? {}) };
+}
+
+const PLACEHOLDERS = ['title', 'description', 'hashtags', 'project', 'video', 'date'];
+
+/** Validate and store a project's settings (merged over what it had). Returns the full settings. */
+export function updateProjectSettings(id: string, patch: Record<string, unknown>, file = PROJECTS_FILE): ProjectSettings {
+  const projects = loadProjects(file);
+  const p = projects.find((x) => x.id === id);
+  if (!p) throw new Error(`unknown project "${id}"`);
+  const next: Partial<ProjectSettings> = { ...(p.settings ?? {}) };
+  if (patch.hashtags !== undefined) {
+    const list = Array.isArray(patch.hashtags) ? patch.hashtags : String(patch.hashtags).split(/[\s,]+/);
+    next.hashtags = [...new Set(list.map((t) => String(t).replace(/^#+/, '').trim()).filter(Boolean))].slice(0, 30);
+  }
+  const templates: Array<[keyof ProjectSettings, number]> = [['youtubeTitle', 300], ['youtubeDescription', 5000], ['tiktokCaption', 2200]];
+  for (const [key, max] of templates) {
+    const v = patch[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || v.length > max) throw new Error(`${key} must be text (max ${max} chars)`);
+    const unknown = [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).filter((n) => !PLACEHOLDERS.includes(n));
+    if (unknown.length) throw new Error(`${key}: unknown placeholder {${unknown[0]}} (use ${PLACEHOLDERS.map((n) => `{${n}}`).join(', ')})`);
+    (next as Record<string, unknown>)[key] = v;
+  }
+  if (patch.musicLevelDb !== undefined) {
+    const v = Number(patch.musicLevelDb);
+    if (!Number.isFinite(v) || Math.abs(v) > MUSIC_LEVEL_RANGE_DB) throw new Error(`musicLevelDb must be between -${MUSIC_LEVEL_RANGE_DB} and ${MUSIC_LEVEL_RANGE_DB}`);
+    next.musicLevelDb = Math.round(v * 10) / 10;
+  }
+  p.settings = next;
+  fs.writeFileSync(file, JSON.stringify({ projects }, null, 2));
+  return projectSettings(p);
+}
+
+export const PROJECTS_FILE = path.join(ROOT, 'projects.json');
+
+export function projectSlug(name: string): string {
+  return (
+    name
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'project'
+  );
+}
+
+export function loadProjects(file = PROJECTS_FILE): Project[] {
+  if (!fs.existsSync(file)) return [];
+  const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { projects?: Project[] };
+  return data.projects ?? [];
+}
+
+export function createProject(name: string, file = PROJECTS_FILE): Project {
+  const clean = name.trim();
+  if (!clean || clean.length > 60) throw new Error('project name must be 1-60 characters');
+  const projects = loadProjects(file);
+  if (projects.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw new Error(`project "${clean}" already exists`);
+  let id = projectSlug(clean);
+  for (let n = 2; projects.some((p) => p.id === id); n++) id = `${projectSlug(clean)}-${n}`;
+  const p: Project = { id, name: clean, createdAt: new Date().toISOString() };
+  fs.writeFileSync(file, JSON.stringify({ projects: [...projects, p] }, null, 2));
+  return p;
+}
+
+/** Remove a project from projects.json (its videos are re-assigned by the caller first). */
+export function deleteProject(id: string, file = PROJECTS_FILE): Project {
+  const projects = loadProjects(file);
+  const p = projects.find((x) => x.id === id);
+  if (!p) throw new Error(`unknown project "${id}"`);
+  fs.writeFileSync(file, JSON.stringify({ projects: projects.filter((x) => x !== p) }, null, 2));
+  return p;
+}
+
+/**
+ * Set (or clear with null) keys in a video's sidecar YAML, creating it if needed. Uses the YAML
+ * document API so existing comments and other keys survive.
+ */
+export function updateSidecar(sidecarPath: string, values: Record<string, string | number | null>): void {
+  let doc = fs.existsSync(sidecarPath) ? YAML.parseDocument(fs.readFileSync(sidecarPath, 'utf8')) : new YAML.Document({});
+  if (doc.errors.length) throw new Error(`${sidecarPath}: ${doc.errors[0]!.message}`);
+  // Empty or non-mapping file: start a fresh mapping (keeps nothing to lose).
+  if (!YAML.isMap(doc.contents)) doc = new YAML.Document({});
+  for (const [k, v] of Object.entries(values)) {
+    if (v === null) doc.delete(k);
+    else doc.set(k, v);
+  }
+  fs.writeFileSync(sidecarPath, String(doc));
+}

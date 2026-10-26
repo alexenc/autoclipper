@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clipper Review</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Clipper <span>review</span></div>
+    <label class="project-select">
+      <span class="sr-only">Project</span>
+      <select id="projectSelect" aria-label="Project"></select>
+    </label>
+    <button id="projectRulesBtn" class="btn sm" title="Upload rules, music level, move videos or delete this project">⚙ Project settings</button>
+    <label class="video-select">
+      <span class="sr-only">Video</span>
+      <select id="videoSelect" aria-label="Video"></select>
+    </label>
+    <select id="moveProject" class="move-project" aria-label="Move this video to a project" title="Move this video to a project"></select>
+    <span id="videoStatus" class="pill"></span>
+    <button id="processBtn" class="btn">Process</button>
+    <button id="addVideoBtn" class="btn ghost-strong">＋ Add video</button>
+    <button id="exportBtn" class="btn" title="Sync this video's approved, rendered clips into exports/<Project>/approved">⬇ Export approved</button>
+    <div id="job" class="job" hidden>
+      <div class="job-text" id="jobText"></div>
+      <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
+    </div>
+  </header>
+
+  <section id="downloads" class="downloads" aria-label="Downloads" aria-live="polite" hidden></section>
+
+  <main class="layout">
+    <aside class="list" aria-label="Clips">
+      <nav class="tabs" id="tabs" role="tablist">
+        <button data-filter="all" class="tab active" role="tab">All <b id="cntAll">0</b></button>
+        <button data-filter="pending" class="tab" role="tab">Pending <b id="cntPending">0</b></button>
+        <button data-filter="approved" class="tab" role="tab">Approved <b id="cntApproved">0</b></button>
+        <button data-filter="rejected" class="tab" role="tab">Rejected <b id="cntRejected">0</b></button>
+      </nav>
+      <ol id="clipList" class="clips"></ol>
+      <p id="emptyList" class="empty" hidden>No clips yet. Pick a video and press <b>Process</b>.</p>
+    </aside>
+
+    <section class="stage" aria-label="Player">
+      <div class="player-wrap">
+        <div class="mode" id="modeLabel">Rendered clip</div>
+        <button id="backToClip" class="btn back-btn" hidden>← Back to clip <kbd>Esc</kbd></button>
+        <video id="player" controls playsinline preload="metadata"></video>
+        <div class="face-layer" id="faceLayer" hidden>
+          <div class="face-hint" id="faceHint">Click the person to frame · Esc to cancel</div>
+        </div>
+        <div class="stale-banner" id="staleBanner" hidden>Changes not rendered yet. Press <b>Re-render</b> to update this video.</div>
+      </div>
+      <div class="range-card" id="rangeCard" hidden>
+        <div class="timeline-head">
+          <span>Clip range on the source: drag the handles (or the band) to change start/end</span>
+          <span class="range-zoom" role="group" aria-label="Zoom the range strip">
+            <button id="zoomOut" class="btn sm" title="Zoom out: see more before/after the clip (or scroll down on the strip)">－</button>
+            <button id="zoomIn" class="btn sm" title="Zoom in: finer control near the cut points (or scroll up on the strip)">＋</button>
+            <button id="zoomFit" class="btn sm" title="Back to the default window">Fit</button>
+          </span>
+          <span class="hint" id="rangeTimes"></span>
+        </div>
+        <div class="range" id="range" aria-label="Clip range editor">
+          <canvas id="rangeCanvas"></canvas>
+          <div class="range-band" id="rangeBand">
+            <div class="range-grip" id="rangeGrip" title="Drag to move the whole clip">⇔ move</div>
+          </div>
+          <div class="range-handle start" id="handleStart" role="slider" aria-label="Clip start" tabindex="0"></div>
+          <div class="range-handle end" id="handleEnd" role="slider" aria-label="Clip end" tabindex="0"></div>
+          <div class="range-overrides" id="rangeOverrides"></div>
+          <div class="range-seg" id="rangeSeg" hidden></div>
+          <div class="range-playhead" id="rangePlayhead" role="slider" aria-label="Playhead (source time)" tabindex="0" hidden></div>
+        </div>
+        <div class="timeline-axis" id="rangeAxis"></div>
+        <div class="framing" id="framing">
+          <div class="framing-row">
+            <span class="framing-label">Who to frame</span>
+            <button id="setIn" class="btn sm" title="Segment starts at the yellow playhead">Set in <kbd>I</kbd></button>
+            <output id="segOut" class="seg-out"></output>
+            <button id="setOut" class="btn sm" title="Segment ends at the yellow playhead">Set out <kbd>O</kbd></button>
+            <span class="spacer"></span>
+            <button id="pickPerson" class="btn sm primary" title="Show faces at the playhead and click the one to frame">Pick person <kbd>P</kbd></button>
+            <button id="fixCenter" class="btn sm" title="Hold the centre of the frame (wide/two-shot)">Centre / wide</button>
+          </div>
+          <ul id="overrides" class="overrides"></ul>
+          <p class="hint framing-hint">Move the yellow playhead, set in/out, then pick the person. Overrides beat face_track's automatic choice (ticks on top of the strip) and apply after Re-render.</p>
+        </div>
+      </div>
+      <div class="timeline-card">
+        <div class="timeline-head">
+          <span>Fused score over the whole video</span>
+          <span class="hint">click to preview the source there</span>
+        </div>
+        <canvas id="timeline" height="120" aria-label="Fused score timeline with clips marked"></canvas>
+        <div class="timeline-axis" id="axis"></div>
+      </div>
+    </section>
+
+    <aside class="controls" id="controls" aria-label="Clip controls">
+      <div id="noClip" class="empty">Select a clip.</div>
+      <div id="clipForm" hidden>
+        <div class="clip-head">
+          <span id="clipRank" class="rank"></span>
+          <span id="clipStatus" class="status"></span>
+          <span id="clipScore" class="score"></span>
+        </div>
+
+        <label class="field">
+          <span>Title</span>
+          <input id="title" type="text" maxlength="200" placeholder="Short, catchy title">
+        </label>
+
+        <div class="field">
+          <span>Start <small id="startDelta"></small></span>
+          <div class="nudge">
+            <button data-nudge="start:-5">−5</button><button data-nudge="start:-1">−1</button>
+            <output id="startOut"></output>
+            <button data-nudge="start:1">+1</button><button data-nudge="start:5">+5</button>
+          </div>
+        </div>
+        <div class="field">
+          <span>End <small id="endDelta"></small></span>
+          <div class="nudge">
+            <button data-nudge="end:-5">−5</button><button data-nudge="end:-1">−1</button>
+            <output id="endOut"></output>
+            <button data-nudge="end:1">+1</button><button data-nudge="end:5">+5</button>
+          </div>
+        </div>
+        <div class="len-row">
+          <span id="lenOut"></span>
+          <button id="previewBounds" class="link">▶ Preview bounds on source</button>
+        </div>
+
+        <div class="row2">
+          <label class="field">
+            <span>Reframe</span>
+            <select id="reframe"></select>
+          </label>
+          <label class="field toggle">
+            <span>Captions</span>
+            <input id="captions" type="checkbox">
+          </label>
+        </div>
+
+        <label class="field toggle broll-toggle">
+          <span>Stock B-roll <small class="muted">(dynamism: stock cutaways at verbs, then nouns; bigger captions)</small></span>
+          <input id="broll" type="checkbox">
+        </label>
+        <div id="brollOpts" class="broll-opts">
+          <label class="broll-opt">
+            <span>Density <small class="muted">cutaways per clip</small></span>
+            <select id="brollDensity" aria-label="B-roll density">
+              <option value="0">0: hook only</option>
+              <option value="1">1: light</option>
+              <option value="2">2</option>
+              <option value="3">3: default</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6: max</option>
+            </select>
+          </label>
+          <label class="broll-opt check">
+            <input id="brollHook" type="checkbox">
+            <span>Insert at 2–3 s <small class="muted">retention hook</small></span>
+          </label>
+        </div>
+        <p id="brollInfo" class="hint broll-info"></p>
+
+        <label class="field">
+          <span>Background music <small class="muted">ducks under speech</small></span>
+          <select id="music"></select>
+        </label>
+        <label class="field music-level">
+          <span>Music level <small class="muted" id="musicLevelNote"></small></span>
+          <div class="level-row">
+            <input id="musicLevel" type="range" min="-12" max="12" step="1" value="0" aria-label="Music level for this clip (dB)">
+            <output id="musicLevelOut">100%</output>
+          </div>
+        </label>
+
+        <div class="reasons">
+          <span>Why it was picked</span>
+          <div id="reasons" class="chips"></div>
+        </div>
+
+        <div class="actions">
+          <button id="rerender" class="btn">Re-render</button>
+          <button id="approve" class="btn ok">Approve <kbd>A</kbd></button>
+          <button id="reject" class="btn bad">Reject <kbd>X</kbd></button>
+        </div>
+        <a id="downloadClip" class="btn wide download-link" hidden download>⬇ Download this clip (.mp4)</a>
+        <button id="publish" class="btn ghost-strong wide" title="Upload this approved clip to YouTube Shorts and/or TikTok">⇪ Upload to Shorts / TikTok…</button>
+        <ul id="publishedInfo" class="published-info" hidden></ul>
+        <p class="keys"><kbd>J</kbd>/<kbd>K</kbd> next/prev · <kbd>R</kbd> re-render · <kbd>[</kbd>/<kbd>]</kbd> start ±1 s · <kbd>,</kbd>/<kbd>.</kbd> end ±1 s</p>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="addDialog" class="add-dialog">
+    <form id="addForm" method="dialog">
+      <h2>Add a video from YouTube</h2>
+      <label class="field">
+        <span>YouTube link</span>
+        <input id="addUrl" type="url" required placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+      </label>
+      <div class="row2">
+        <label class="field">
+          <span>Project</span>
+          <select id="addProject"></select>
+        </label>
+        <label class="field">
+          <span>Profile</span>
+          <select id="addProfile"></select>
+        </label>
+      </div>
+      <div class="row2">
+        <label class="field">
+          <span>Language <small>(optional, e.g. es / en)</small></span>
+          <input id="addLang" type="text" maxlength="2" placeholder="auto">
+        </label>
+        <label class="field toggle">
+          <span>Process after download</span>
+          <input id="addProcess" type="checkbox" checked>
+        </label>
+      </div>
+      <p class="hint">Downloads up to 1080p into <code>videos/</code>. Make sure you have the rights to clip this video.</p>
+      <div class="dialog-actions">
+        <button type="button" id="addCancel" class="btn">Cancel</button>
+        <button type="submit" id="addSubmit" class="btn primary">Download</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="exportDialog" class="add-dialog export-dialog">
+    <div class="export-body">
+      <h2 id="exportTitle">Exported clips</h2>
+      <div class="export-path">
+        <code id="exportPath"></code>
+        <button id="copyPath" class="btn sm">Copy path</button>
+        <button id="openFolder" class="btn sm primary">Open folder</button>
+      </div>
+      <ul id="exportFiles" class="export-files"></ul>
+      <p id="exportSkipped" class="hint"></p>
+      <details id="pastExports">
+        <summary>Export folders with this video's clips</summary>
+        <ul id="pastList" class="past-list"></ul>
+      </details>
+      <div class="dialog-actions">
+        <a id="exportManifest" class="btn sm" download hidden>batch.csv</a>
+        <button id="exportClose" class="btn">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="publishDialog" class="add-dialog publish-dialog">
+    <form id="publishForm" method="dialog">
+      <h2>Upload <span id="pubClipName"></span></h2>
+      <label class="field">
+        <span>Title <small class="muted">(YouTube: max 100 chars · TikTok: caption)</small></span>
+        <input id="pubTitle" type="text" maxlength="200" required>
+      </label>
+      <label class="field">
+        <span>Description <small class="muted">(fills {description} in the project's YouTube template)</small></span>
+        <textarea id="pubDesc" rows="2" maxlength="5000"></textarea>
+      </label>
+      <label class="field">
+        <span>Extra hashtags <small class="muted">(on top of the project's; space or comma separated)</small></span>
+        <input id="pubTags" type="text" placeholder="inversion inmobiliaria tokenizacion">
+      </label>
+      <div class="pub-preview" aria-live="polite">
+        <div class="pub-preview-head">What will be posted <small class="muted" id="pubRulesNote"></small></div>
+        <div><b>YouTube title</b> <span id="pvYtTitle"></span></div>
+        <div><b>YouTube description</b><pre id="pvYtDesc"></pre></div>
+        <div><b>TikTok caption</b><pre id="pvTtCaption"></pre></div>
+      </div>
+      <div id="pubTargets" class="pub-targets"></div>
+      <p class="hint">Uploads go to the connected accounts shown above, from your own computer. Apps that YouTube or TikTok
+        have not audited yet can only post <b>private</b> videos. By posting to TikTok you agree to
+        <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">TikTok's Music Usage Confirmation</a>.</p>
+      <p id="pubProgress" class="pub-progress" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="pubCancel" class="btn">Close</button>
+        <button type="submit" id="pubSubmit" class="btn primary">Upload</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rulesDialog" class="add-dialog rules-dialog">
+    <form id="rulesForm" method="dialog">
+      <h2>Project rules · <span id="rulesProjectName"></span></h2>
+      <p class="hint">Applied to every upload of this project's clips, so titles and descriptions always follow the org's format.
+        Placeholders: <code>{title}</code> <code>{description}</code> <code>{hashtags}</code> <code>{project}</code> <code>{video}</code> <code>{date}</code></p>
+      <label class="field">
+        <span>Hashtags on every upload <small class="muted">(without #)</small></span>
+        <input id="rulesHashtags" type="text" placeholder="reental inversion inmobiliaria">
+      </label>
+      <label class="field">
+        <span>YouTube title <small class="muted">(max 100 chars after filling in)</small></span>
+        <input id="rulesYtTitle" type="text" maxlength="300" placeholder="{title} | {project}">
+      </label>
+      <label class="field">
+        <span>YouTube description <small class="muted">(#Shorts is added if missing)</small></span>
+        <textarea id="rulesYtDesc" rows="5" maxlength="5000" placeholder="{description}&#10;&#10;Más en reental.co&#10;{hashtags}"></textarea>
+      </label>
+      <label class="field">
+        <span>TikTok caption</span>
+        <textarea id="rulesTtCaption" rows="3" maxlength="2200" placeholder="{title} {hashtags}"></textarea>
+      </label>
+      <label class="field music-level">
+        <span>Music level for this project <small class="muted">(each clip can still adjust)</small></span>
+        <div class="level-row">
+          <input id="rulesMusic" type="range" min="-12" max="12" step="1" value="0">
+          <output id="rulesMusicOut">100%</output>
+        </div>
+      </label>
+      <fieldset class="manage-project">
+        <legend>Videos · <span id="rulesVideoCount"></span></legend>
+        <div class="manage-row">
+          <span>Move them to</span>
+          <select id="rulesMoveTo" aria-label="Project to move the videos to"></select>
+          <button type="button" id="rulesMoveBtn" class="btn sm">Move videos</button>
+          <span class="spacer"></span>
+          <button type="button" id="rulesDeleteBtn" class="btn sm danger">Delete project</button>
+        </div>
+        <p class="hint">Deleting moves its videos to the project picked here. Video files, clips and exports are kept.</p>
+      </fieldset>
+      <div class="dialog-actions">
+        <button type="button" id="rulesReset" class="btn">Reset to defaults</button>
+        <span class="spacer"></span>
+        <button type="button" id="rulesCancel" class="btn">Cancel</button>
+        <button type="submit" class="btn primary">Save rules</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

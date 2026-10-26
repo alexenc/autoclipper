@@ -1,0 +1,45 @@
+name: podcast
+language: null          # whisper language hint; null = autodetect (set per video in the sidecar)
+detectors:
+  audio_energy: {weight: 0.35, smooth_s: 2}
+  # Generic "this matters" cues for interviews/business talk (ES + EN). Override per video in the sidecar.
+  transcript:
+    weight: 0.65
+    keywords: [importante, clave, secreto, error, errores, problema, cuidado, ojo, nadie, nunca, siempre,
+               millones, dinero, rentabilidad, riesgo, oportunidad, verdad, consejo, aprendí, fracaso, éxito,
+               increíble, brutal, la realidad es, lo que nadie te dice,
+               important, mistake, secret, nobody, never, always, millions, money, risk, opportunity, truth, advice]
+  # Camera switches: bursts of cuts = lively back-and-forth; cuts also guide clip boundaries.
+  scene_cuts: {weight: 0.10, threshold: 0.3, replay_window_s: 20, min_cuts: 3}
+fusion:
+  window_s: 8
+  min_peak_distance_s: 75
+boundaries:
+  mode: auto            # sentence/pause-aligned when a transcript exists
+  pre_s: 15             # fallback window when there is no transcript
+  post_s: 20
+  min_len_s: 20
+  max_len_s: 60
+  target_len_s: 35
+  snap_to_scene_cut: true   # in context mode: small bonus for boundaries on a camera cut
+  top_n: 10
+judge:
+  enabled: true         # only runs when ANTHROPIC_API_KEY is set (milestone 8)
+reframe:
+  strategy: blur_pad
+  # Attention: open zoomed in (hook) and ease out, then alternate framing at sentence starts.
+  motion: {enabled: true, hook_zoom: 1.25, hook_s: 0.8, punch_zoom: 1.12, punch_min_s: 4}
+captions:
+  enabled: true
+  style: bold_center
+  highlight_color: "#FFE600"
+  highlight_ratio: 0.4
+  max_words_per_line: 3
+music:
+  enabled: true
+  track: auto        # varied per clip; or a file from music/tracks.json; per-clip override in the review UI
+  volume_db: -38     # bed level with nobody talking; sidechain ducks it ~10 dB more under speech
+  fade_s: 1
+whisper:
+  model: ggml-large-v3-turbo.bin
+  dtw: large.v3.turbo

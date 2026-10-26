@@ -1,0 +1,23 @@
+name: generic
+language: null          # autodetect
+detectors:
+  audio_energy: {weight: 0.45, smooth_s: 2}
+  transcript:   {weight: 0.40, keywords: [wow, "oh my god", no way, insane, crazy, what, "let's go", incredible, unbelievable, hahaha]}
+  scene_cuts:   {weight: 0.15, replay_window_s: 20}
+fusion:
+  window_s: 5
+  min_peak_distance_s: 30
+boundaries:
+  pre_s: 8
+  post_s: 6
+  min_len_s: 10
+  max_len_s: 60
+  snap_to_scene_cut: true
+  top_n: 10
+judge:
+  enabled: true         # only runs when ANTHROPIC_API_KEY is set
+reframe:
+  strategy: blur_pad
+captions:
+  enabled: true
+  style: bold_center

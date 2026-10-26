@@ -1,0 +1,24 @@
+name: football
+language: es            # whisper language hint; null = autodetect
+detectors:
+  audio_energy:   {weight: 0.30, smooth_s: 2}
+  transcript:     {weight: 0.35, keywords: [gol, golazo, penalti, paradón, tarjeta, roja, expulsado, fuera de juego, var, increíble, qué jugada]}
+  scene_cuts:     {weight: 0.15, replay_window_s: 20}
+  scoreboard_ocr: {weight: 0.20, roi: auto, sample_every_s: 2}
+fusion:
+  window_s: 5
+  min_peak_distance_s: 30
+boundaries:
+  pre_s: 10
+  post_s: 5
+  min_len_s: 8
+  max_len_s: 45
+  snap_to_scene_cut: true
+  top_n: 10
+judge:
+  enabled: false
+reframe:
+  strategy: blur_pad    # blur_pad | ball_track
+captions:
+  enabled: true
+  style: bold_center
