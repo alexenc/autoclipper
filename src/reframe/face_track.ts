@@ -1,4 +1,4 @@
-import { detectFaces, extractDetFrames, extractGrayFrames, faceCenterX, frameDiff, lipActivity, type Face } from '../faces.js';
+import { detectFaces, extractDetFrames, extractGrayFrames, faceCenterX, frameDiff, handActivity, lipActivity, type Face } from '../faces.js';
 import { loadSignal } from '../signals.js';
 import { findBinary } from '../tools.js';
 import { allWords, loadTranscript, splitUnits } from '../transcript.js';
@@ -21,6 +21,8 @@ export interface FaceTrackConfig {
   blur_max: number;
   /** Lip activity = mouth motion - head_ratio x head motion. */
   head_ratio: number;
+  /** Weight of hand/gesture motion next to lip motion when picking the speaker (0 = lips only). Framing always centres on the face. */
+  hand_weight: number;
   /** Height of the gray frames used for lip motion (capped at the source height). */
   motion_height: number;
 }
@@ -33,6 +35,7 @@ export const DEFAULT_FACE_TRACK: FaceTrackConfig = {
   transition_s: 0.7,
   blur_max: 6,
   head_ratio: 0.8,
+  hand_weight: 0.35,
   motion_height: 360,
 };
 
@@ -50,19 +53,26 @@ export function faceTrackConfig(raw: unknown): FaceTrackConfig {
     transition_s: n('transition_s', 0, 3),
     blur_max: n('blur_max', 0, 20),
     head_ratio: n('head_ratio', 0, 2),
+    hand_weight: n('hand_weight', 0, 2),
     motion_height: n('motion_height', 120, 1080),
   };
 }
 
-/** One analysed frame: faces with track ids and lip activity. */
+/** One analysed frame: faces with track ids, lip activity and hand (gesture) activity. */
 export interface FrameFaces {
   t: number;
-  faces: Array<{ face: Face; track: number; lip: number }>;
+  faces: Array<{ face: Face; track: number; lip: number; hand?: number }>;
   shotStart: boolean;
 }
 
 /** Link detections into tracks: nearest centre within 0.15 of the width, reset at shot changes. */
-export function linkTracks(detections: Face[][], fps: number, shotStarts: Set<number>, lipOf: (i: number, f: Face, linked: boolean) => number): FrameFaces[] {
+export function linkTracks(
+  detections: Face[][],
+  fps: number,
+  shotStarts: Set<number>,
+  lipOf: (i: number, f: Face, linked: boolean) => number,
+  handOf?: (i: number, f: Face, others: Face[], linked: boolean) => number,
+): FrameFaces[] {
   let nextTrack = 0;
   let prev: Array<{ face: Face; track: number }> = [];
   return detections.map((faces, i) => {
@@ -81,7 +91,8 @@ export function linkTracks(detections: Face[][], fps: number, shotStarts: Set<nu
       }
       const track = best ? best.track : nextTrack++;
       used.add(track);
-      return { face, track, lip: lipOf(i, face, Boolean(best) && !shotStart) };
+      const linked = Boolean(best) && !shotStart;
+      return { face, track, lip: lipOf(i, face, linked), hand: handOf ? handOf(i, face, faces.filter((o) => o !== face), linked) : 0 };
     });
     prev = out.map(({ face, track }) => ({ face, track }));
     return { t: i / fps, faces: out, shotStart };
@@ -116,11 +127,13 @@ export function speakerTurns(frames: FrameFaces[], boundaries: number[], clipLen
     const [a, b] = [edges[k]!, edges[k + 1]!];
     if (b - a < 1e-6) continue;
     const inSeg = frames.filter((f) => f.t >= a && f.t < b);
+    // Activity = lips + hand_weight x gestures (who is talking). The position is the face centre
+    // only: hands help pick the person but never pull the crop toward them.
     const stats = new Map<number, { lip: number; n: number; xs: number[] }>();
     for (const fr of inSeg) {
       for (const f of fr.faces) {
         const s = stats.get(f.track) ?? { lip: 0, n: 0, xs: [] };
-        s.lip += f.lip;
+        s.lip += f.lip + cfg.hand_weight * (f.hand ?? 0);
         s.n++;
         s.xs.push(faceCenterX(f.face));
         stats.set(f.track, s);
@@ -303,8 +316,13 @@ export const faceTrack: Reframer = {
     if (cuts?.length) for (const c of cuts) shotStarts.add(Math.round(c * ft.fps));
     else for (let i = 1; i < det.length; i++) if (frameDiff(det[i - 1]!, det[i]!) > 35) shotStarts.add(i);
 
-    const frames = linkTracks(detections, ft.fps, shotStarts, (i, f, linked) =>
-      linked && i > 0 && gray[i] && gray[i - 1] ? lipActivity(gray[i - 1]!, gray[i]!, mw, mh, f, ft.head_ratio) : 0,
+    const hasPair = (i: number, linked: boolean) => linked && i > 0 && Boolean(gray[i] && gray[i - 1]);
+    const frames = linkTracks(
+      detections,
+      ft.fps,
+      shotStarts,
+      (i, f, linked) => (hasPair(i, linked) ? lipActivity(gray[i - 1]!, gray[i]!, mw, mh, f, ft.head_ratio) : 0),
+      (i, f, others, linked) => (ft.hand_weight > 0 && hasPair(i, linked) ? handActivity(gray[i - 1]!, gray[i]!, mw, mh, f, others, ft.head_ratio) : 0),
     );
 
     // Decision points: where someone starts a sentence/after a pause; else every second.

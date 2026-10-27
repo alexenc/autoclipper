@@ -130,6 +130,31 @@ export function lipActivity(a: Uint8Array, b: Uint8Array, w: number, h: number, 
   return Math.max(0, mouth - headRatio * head);
 }
 
+/**
+ * Gesture (hand) activity of one face's person between two gray frames: motion in the area below
+ * and beside the face, where the hands are when someone talks with them, minus a share of the
+ * head-area motion (body sway, camera shake). The area stops halfway to the neighbouring faces so
+ * one person's hands don't count for the other. Used only to decide who speaks, never where to frame.
+ */
+export function handActivity(a: Uint8Array, b: Uint8Array, w: number, h: number, f: Face, others: Face[], headRatio: number): number {
+  const fw = f.x2 - f.x1;
+  const fh = f.y2 - f.y1;
+  const cx = (f.x1 + f.x2) / 2;
+  let left = f.x1 - 1.2 * fw;
+  let right = f.x2 + 1.2 * fw;
+  for (const o of others) {
+    const ox = (o.x1 + o.x2) / 2;
+    if (ox < cx) left = Math.max(left, (ox + cx) / 2);
+    else if (ox > cx) right = Math.min(right, (ox + cx) / 2);
+  }
+  const top = f.y2 + 0.1 * fh;
+  const bottom = Math.min(1, f.y2 + 2.5 * fh);
+  if (bottom - top < 0.02 || right - left < 0.02) return 0;
+  const hands = grayMotion(a, b, w, h, left, top, right, bottom);
+  const head = grayMotion(a, b, w, h, f.x1 + 0.2 * fw, f.y1 + 0.15 * fh, f.x2 - 0.2 * fw, f.y1 + 0.45 * fh);
+  return Math.max(0, hands - headRatio * head);
+}
+
 /** Mean absolute luma difference inside a normalised rect between two RGB frames. */
 export function regionMotion(a: Uint8Array, b: Uint8Array, rx1: number, ry1: number, rx2: number, ry2: number): number {
   const x1 = Math.max(0, Math.floor(rx1 * DET_W));

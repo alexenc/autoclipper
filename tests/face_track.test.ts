@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lipActivity, nms, type Face } from '../src/faces.js';
+import { handActivity, lipActivity, nms, type Face } from '../src/faces.js';
 import {
   applyOverrides,
   buildCropPath,
@@ -212,4 +212,40 @@ describe.skipIf(!ffmpeg)('crop render', () => {
     expect(r1).toBeLessThan(80);
     fs.rmSync(dir, { recursive: true, force: true });
   }, 60_000);
+});
+
+describe('hands', () => {
+  const W = 100;
+  const H = 100;
+  const frame = (fill: (x: number, y: number) => number) => Uint8Array.from({ length: W * H }, (_, i) => fill(i % W, Math.floor(i / W)));
+  const left = face(0.25); // x 0.15..0.35, chin at y=0.5
+  const right = face(0.75);
+
+  it('measures gestures below and beside each face, not the neighbour\'s', () => {
+    const still = frame(() => 100);
+    const leftHands = frame((x, y) => (y >= 60 && y <= 85 && x >= 10 && x <= 40 ? 30 : 100)); // left person waves
+    expect(handActivity(still, leftHands, W, H, left, [right], 0.8)).toBeGreaterThan(15);
+    expect(handActivity(still, leftHands, W, H, right, [left], 0.8)).toBe(0);
+  });
+
+  /** Two people, nobody's lips move much; `gesturer` moves their hands, `lips` (optional) talks. */
+  const scene = (gesturer: 0 | 1, lips?: 0 | 1): FrameFaces[] =>
+    Array.from({ length: 6 * FPS }, (_, i) => ({
+      t: i / FPS,
+      shotStart: i === 0,
+      faces: [0, 1].map((k) => ({ face: face(k ? 0.75 : 0.25), track: k, lip: lips === k ? 6 : 0.5, hand: gesturer === k ? 10 : 0.5 })),
+    }));
+  const cfg = { ...DEFAULT_FACE_TRACK, fps: FPS, min_turn_s: 2.5 };
+
+  it('uses hand movement to pick the speaker when the lips are unclear, centred on their face', () => {
+    const turns = speakerTurns(scene(1), [], 6, cfg);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ track: 1, cx: 0.75 }); // the face centre, not the hands
+    expect(speakerTurns(scene(1), [], 6, { ...cfg, hand_weight: 0 })[0]!.track).toBe(0); // lips only: a tie, first face
+  });
+
+  it('lips still win over someone else\'s gestures', () => {
+    const turns = speakerTurns(scene(1, 0), [], 6, cfg);
+    expect(turns[0]).toMatchObject({ track: 0, cx: 0.25 });
+  });
 });
