@@ -296,7 +296,9 @@ function renderExport(batch, title) {
   $('exportFiles').innerHTML = batch && batch.files.length
     ? batch.files
         .map(
-          (f) => `<li>${f.thumb ? `<img src="${f.thumb}" alt="">` : ''}<span class="name">${esc(f.name)}</span>
+          (f) => `<li>${f.thumb ? `<img src="${f.thumb}" alt="">` : ''}<span class="name">${esc(f.name)}${
+            f.clipTitle && f.clipTitle !== f.name.replace(/\.mp4$/, '') ? `<small class="clip-title">Clip: ${esc(f.clipTitle)}</small>` : ''
+          }</span>
             <span class="size">${fmtSize(f.sizeBytes)}</span><a class="btn sm" href="${f.url}" download>⬇ Download</a></li>`,
         )
         .join('')
@@ -337,7 +339,7 @@ async function exportApproved() {
     const n = res.exported;
     renderExport(
       res,
-      `${n} approved clip${n === 1 ? '' : 's'} from this video in ${res.name} · ${res.copied.length} copied, ${res.removed.length} removed`,
+      `${n} approved clip${n === 1 ? '' : 's'} from this video in ${res.name} · ${res.copied.length} copied, ${res.renamed.length} renumbered, ${res.removed.length} removed`,
     );
     $('exportSkipped').textContent = skipped ? `Skipped (fix and export again): ${skipped}` : '';
     await renderPastExports();
@@ -897,6 +899,11 @@ function renderRulesButton() {
 let rulesDefaults = null;
 function fillRules(s) {
   $('rulesHashtags').value = s.hashtags.join(' ');
+  $('rulesMentions').value = s.mentions.map((m) => `@${m}`).join(' ');
+  $('rulesConcept').value = s.titleConcept;
+  $('rulesVariants').value = s.titleVariants.join('\n');
+  $('rulesExportName').value = s.exportName;
+  showVariantInfo();
   $('rulesYtTitle').value = s.youtubeTitle;
   $('rulesYtDesc').value = s.youtubeDescription;
   $('rulesTtCaption').value = s.tiktokCaption;
@@ -923,6 +930,10 @@ async function saveRules(e) {
   try {
     await api('PUT', `/api/projects/${$('rulesDialog').dataset.project}/settings`, {
       hashtags: $('rulesHashtags').value,
+      mentions: $('rulesMentions').value,
+      titleConcept: $('rulesConcept').value,
+      titleVariants: $('rulesVariants').value,
+      exportName: $('rulesExportName').value,
       youtubeTitle: $('rulesYtTitle').value,
       youtubeDescription: $('rulesYtDesc').value,
       tiktokCaption: $('rulesTtCaption').value,
@@ -987,6 +998,23 @@ $('rulesDeleteBtn').addEventListener('click', async () => {
     toast(err.message, true);
   }
 });
+/** Variation count and a live example of the export name (clip 1), as the server will build it. */
+function showVariantInfo() {
+  const variants = $('rulesVariants').value.split('\n').map((v) => v.trim()).filter(Boolean);
+  $('rulesVariantCount').textContent = `${variants.length} variation${variants.length === 1 ? '' : 's'}`;
+  const tags = (s, mark) => s.split(/[\s,]+/).map((t) => t.replace(/^[#@]+/, '')).filter(Boolean).map((t) => mark + t).join(' ');
+  const vals = {
+    n: '1',
+    title: 'Clip title',
+    mentions: tags($('rulesMentions').value, '@'),
+    hashtags: tags($('rulesHashtags').value, '#'),
+    project: $('rulesProjectName').textContent,
+  };
+  const fill = (t) => t.replace(/\{(\w+)\}/g, (m, k) => vals[k] ?? m).replace(/\s+/g, ' ').trim();
+  vals.variant = fill(variants[0] || vals.title);
+  $('rulesExportExample').textContent = `e.g. "${fill($('rulesExportName').value || '{n}- {variant}')}.mp4"`;
+}
+for (const id of ['rulesVariants', 'rulesExportName', 'rulesMentions', 'rulesHashtags']) $(id).addEventListener('input', showVariantInfo);
 $('projectRulesBtn').addEventListener('click', openRules);
 $('rulesForm').addEventListener('submit', saveRules);
 $('rulesCancel').addEventListener('click', () => $('rulesDialog').close());
@@ -1614,8 +1642,46 @@ $('previewBounds').addEventListener('click', () => {
   if (c) playSource(c.start, c.end);
 });
 
+// ------------------------------------------------------------ playback speed (kept across clips and reloads)
+
+const SPEEDS = [1, 1.25, 1.5, 2];
+function setSpeed(v) {
+  const p = $('player');
+  // defaultPlaybackRate survives a new src (each clip/source load); playbackRate applies now.
+  p.defaultPlaybackRate = p.playbackRate = v;
+  for (const b of $('speedGroup').querySelectorAll('[data-speed]')) b.classList.toggle('on', Number(b.dataset.speed) === v);
+  try {
+    localStorage.setItem('clipper.speed', String(v));
+  } catch {
+    /* private mode: just don't remember */
+  }
+}
+$('speedGroup').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-speed]');
+  if (b) setSpeed(Number(b.dataset.speed));
+});
+$('player').addEventListener('loadedmetadata', () => {
+  const p = $('player');
+  if (p.playbackRate !== p.defaultPlaybackRate) p.playbackRate = p.defaultPlaybackRate;
+});
+setSpeed(
+  (() => {
+    try {
+      const v = Number(localStorage.getItem('clipper.speed'));
+      return SPEEDS.includes(v) ? v : 1;
+    } catch {
+      return 1;
+    }
+  })(),
+);
+
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '<' || e.key === '>') {
+    const i = SPEEDS.indexOf($('player').defaultPlaybackRate);
+    setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 0 : i) + (e.key === '>' ? 1 : -1)))]);
+    return;
+  }
   const list = clips().filter((c) => state.filter === 'all' || c.status === state.filter);
   const i = list.findIndex((c) => c.id === state.selected);
   const busy = state.data && state.data.busy;

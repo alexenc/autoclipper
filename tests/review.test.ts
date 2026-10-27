@@ -399,7 +399,8 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect(res.body.name).toBe('No project/approved');
     expect(res.body.files).toHaveLength(1);
     const f = res.body.files[0];
-    expect(f.name).toBe('Beep!.mp4');
+    expect(f.name).toBe('1- Beep!.mp4'); // numbered; no title variations set, so the clip title
+    expect(f.clipTitle).toBe('Beep!');
     expect(f.url).toMatch(/^\/exports\/No%20project\/approved\//);
 
     const dl = await fetch(base + f.url);
@@ -489,6 +490,11 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
       const pv = await call('POST', `/api/videos/${videoId}/clips/${clipId}/publish/preview`, { title: 'Hola', description: 'Texto', tags: ['extra'] });
       expect(pv.body.youtube).toMatchObject({ title: 'Hola | Rules Org', description: 'Texto\n\n#org #extra\n\n#Shorts', tags: ['org', 'extra'] });
       expect(pv.body.tiktok.caption).toBe('Hola · Rules Org #org #extra');
+
+      // Title variations: the not-yet-exported clip gets the number its export will have (1 here).
+      await call('PUT', `/api/projects/${proj.id}/settings`, { mentions: '@org.tv', titleVariants: 'Primera idea\nSegunda idea', youtubeTitle: '{variant} {mentions}' });
+      const pv2 = await call('POST', `/api/videos/${videoId}/clips/${clipId}/publish/preview`, {});
+      expect(pv2.body).toMatchObject({ n: 1, youtube: { title: 'Primera idea @org.tv' } });
 
       // Music: the project level shows up per clip; a clip slider adds to it and is validated.
       const before = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];

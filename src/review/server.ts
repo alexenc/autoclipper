@@ -7,7 +7,7 @@ import type { Clip, ClipStatus } from '../boundaries.js';
 import { scanVideos, type VideoEntry } from '../catalog.js';
 import { listProfiles, resolveConfig } from '../config.js';
 import { downloadYoutube, normalizeYoutubeUrl } from '../download.js';
-import { exportApproved, titleFileName } from '../export.js';
+import { exportApproved, projectFolderName, titleFileName } from '../export.js';
 import { ROOT } from '../paths.js';
 import { createProject, DEFAULT_PROJECT_SETTINGS, deleteProject, loadProjects, MUSIC_LEVEL_RANGE_DB, projectSettings, updateProjectSettings, updateSidecar } from '../projects.js';
 import { HttpError, readJsonBody, safeJoin, sendFile, sendJson } from '../http-util.js';
@@ -32,7 +32,7 @@ import { detectFaces, extractDetFrames } from '../faces.js';
 import { loadTracks } from '../music.js';
 import { loadStock } from '../stock.js';
 import { PLATFORMS, Publisher, type Platform, type PublishRecord } from '../publish/index.js';
-import { applyUploadRules } from '../publish/rules.js';
+import { applyUploadRules, exportBaseName } from '../publish/rules.js';
 import { readFloat32 } from '../signals.js';
 import { STAGES } from '../status.js';
 
@@ -619,15 +619,20 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
   function folderInfo(dir: string) {
     const name = path.relative(exportsDir, dir).split(path.sep).join('/');
     const manifestFile = ['manifest.json', 'batch.json'].map((f) => path.join(dir, f)).find((f) => fs.existsSync(f));
-    const meta = manifestFile ? (JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as { updatedAt?: string; exportedAt?: string; videoId?: string; clips?: Array<{ videoId?: string }> }) : {};
+    const meta = manifestFile
+      ? (JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as { updatedAt?: string; exportedAt?: string; videoId?: string; clips?: Array<{ videoId?: string; file?: string; n?: number; title?: string }> })
+      : {};
+    const byFile = new Map((meta.clips ?? []).filter((c) => c.file).map((c) => [c.file!, c]));
     const files = fs
       .readdirSync(dir)
       .filter((f) => f.endsWith('.mp4'))
-      .sort()
+      .sort((a, b) => (byFile.get(a)?.n || 1e9) - (byFile.get(b)?.n || 1e9) || a.localeCompare(b, undefined, { numeric: true }))
       .map((f) => {
         const jpg = path.join(dir, f.replace(/\.mp4$/, '.jpg'));
         return {
           name: f,
+          /** The clip's own title, as shown in the review list. */
+          clipTitle: byFile.get(f)?.title ?? null,
           sizeBytes: fs.statSync(path.join(dir, f)).size,
           url: `${exportUrl(path.join(dir, f))}?download=1`,
           thumb: fs.existsSync(jpg) ? exportUrl(jpg) : null,
@@ -647,9 +652,12 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
 
   async function exportForVideo(videoId: string) {
     const video = await findVideo(videoId);
-    const projectName = video.project ? loadProjects(opts.projectsFile).find((p) => p.id === video.project)?.name ?? video.project : null;
-    const res = exportApproved({ video, workDir: dirOf(videoId), exportsRoot: exportsDir, projectName });
-    return { ...folderInfo(res.dir), exported: res.rows.length, copied: res.copied, removed: res.removed, skipped: res.skipped };
+    const project = projectOf(video);
+    const projectName = project?.name ?? video.project ?? null;
+    const rules = projectSettings(project);
+    const nameFor = (n: number, title: string) => exportBaseName(rules, { n, title, project: projectName, video: video.stem });
+    const res = exportApproved({ video, workDir: dirOf(videoId), exportsRoot: exportsDir, projectName, nameFor });
+    return { ...folderInfo(res.dir), exported: res.rows.length, copied: res.copied, renamed: res.renamed, removed: res.removed, skipped: res.skipped };
   }
 
   /** Export folders (up to two levels deep: <Project>/approved, or legacy batches), newest first. */
@@ -699,13 +707,39 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
   const projectOf = (video: VideoEntry) => (video.project ? loadProjects(opts.projectsFile).find((p) => p.id === video.project) ?? null : null);
 
   /** Final per-platform texts for an upload: the dialog's title/description/tags through the project's rules. */
-  async function uploadTexts(videoId: string, clipTitle: string, body: Record<string, unknown>) {
+  async function uploadTexts(videoId: string, clipId: string, clipTitle: string, body: Record<string, unknown>) {
     const video = await findVideo(videoId);
     const project = projectOf(video);
     const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : clipTitle;
     const description = typeof body.description === 'string' ? body.description.slice(0, 5000) : '';
     const tags = Array.isArray(body.tags) ? body.tags.map(String).slice(0, 30) : [];
-    return applyUploadRules(projectSettings(project), { title, description, tags, project: project?.name ?? null, video: video.stem });
+    const n = await exportNumber(video, project?.name ?? video.project ?? null, clipId);
+    return { n, ...applyUploadRules(projectSettings(project), { title, n, description, tags, project: project?.name ?? null, video: video.stem }) };
+  }
+
+  /**
+   * The clip's number in its project's export folder, so uploads use the same variation. A clip not
+   * exported yet gets the number an export would give it: after the exported ones, the project's
+   * videos in list order, each video's approved clips best score first.
+   */
+  async function exportNumber(video: VideoEntry, projectName: string | null, clipId: string): Promise<number> {
+    const f = path.join(exportsDir, projectFolderName(projectName), 'approved', 'manifest.json');
+    const rows = fs.existsSync(f) ? ((JSON.parse(fs.readFileSync(f, 'utf8')) as { clips?: Array<{ videoId?: string; clipId?: string; n?: number }> }).clips ?? []) : [];
+    const row = rows.find((r) => r.videoId === video.videoId && r.clipId === clipId);
+    if (row?.n) return row.n;
+    const exported = new Set(rows.map((r) => `${r.videoId}/${r.clipId}`));
+    const videos = video.project ? (await catalog()).filter((v) => v.project === video.project) : [video];
+    let n = rows.length;
+    for (const v of videos) {
+      if (!fs.existsSync(path.join(dirOf(v.videoId), 'clips.json'))) continue;
+      const queue = readClipsDoc(dirOf(v.videoId))
+        .clips.filter((c) => (c.status === 'approved' || (v.videoId === video.videoId && c.id === clipId)) && !exported.has(`${v.videoId}/${c.id}`))
+        .sort((a, b) => b.score - a.score);
+      const i = v.videoId === video.videoId ? queue.findIndex((c) => c.id === clipId) : -1;
+      if (i >= 0) return n + 1 + i;
+      n += queue.length;
+    }
+    return n + 1;
   }
 
   /**
@@ -728,7 +762,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
       return { platform: r.platform as Platform, privacy: String(r.privacy ?? '') };
     });
     if (new Set(targets.map((t) => t.platform)).size !== targets.length) throw new HttpError(400, 'each platform at most once');
-    const texts = await uploadTexts(videoId, view.title, body);
+    const texts = await uploadTexts(videoId, clipId, view.title, body);
 
     const accounts = await publisher.accounts();
     const done = publishedByClip(dir).get(clipId) ?? [];
@@ -859,7 +893,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
       if (req.method === 'POST' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/clips\/(c\d+)\/publish\/preview$/))) {
         const clip = readClipsDoc(dirOf(r[1]!)).clips.find((c) => c.id === r![2]);
         if (!clip) throw new HttpError(404, `unknown clip ${r[2]}`);
-        return sendJson(res, 200, await uploadTexts(r[1]!, clip.title, await readJsonBody(req)));
+        return sendJson(res, 200, await uploadTexts(r[1]!, clip.id, clip.title, await readJsonBody(req)));
       }
       if (req.method === 'GET' && (r = m(/^\/api\/projects\/([a-z0-9-]+)\/settings$/))) {
         const project = loadProjects(opts.projectsFile).find((x) => x.id === r![1]);

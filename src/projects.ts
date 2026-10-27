@@ -18,6 +18,14 @@ export interface Project {
 export interface ProjectSettings {
   /** Hashtags added to every upload (without #). */
   hashtags: string[];
+  /** Accounts mentioned on every upload (without @), for {mentions}. */
+  mentions: string[];
+  /** The one idea every title expresses (a note for whoever writes the variations). */
+  titleConcept: string;
+  /** Wordings of that idea; clips take them in turn as {variant}. Empty: {variant} is the clip title. */
+  titleVariants: string[];
+  /** Exported file name; {n} is the clip's number in the project's export folder. */
+  exportName: string;
   youtubeTitle: string;
   youtubeDescription: string;
   tiktokCaption: string;
@@ -27,6 +35,10 @@ export interface ProjectSettings {
 
 export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   hashtags: [],
+  mentions: [],
+  titleConcept: '',
+  titleVariants: [],
+  exportName: '{n}- {variant}',
   youtubeTitle: '{title}',
   youtubeDescription: '{description}\n\n{hashtags}',
   tiktokCaption: '{title} {hashtags}',
@@ -39,7 +51,23 @@ export function projectSettings(p: Project | null | undefined): ProjectSettings 
   return { ...DEFAULT_PROJECT_SETTINGS, ...(p?.settings ?? {}) };
 }
 
-const PLACEHOLDERS = ['title', 'description', 'hashtags', 'project', 'video', 'date'];
+const PLACEHOLDERS = ['title', 'variant', 'n', 'description', 'hashtags', 'mentions', 'project', 'video', 'date'];
+
+/** Placeholders a title variation may use itself (e.g. "Menciona a {mentions}…"). */
+const VARIANT_PLACEHOLDERS = ['mentions', 'hashtags', 'project'];
+
+function checkPlaceholders(key: string, v: string, allowed: string[]): void {
+  const unknown = [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).filter((n) => !allowed.includes(n));
+  if (unknown.length) throw new Error(`${key}: unknown placeholder {${unknown[0]}} (use ${allowed.map((n) => `{${n}}`).join(', ')})`);
+}
+
+const asList = (v: unknown, split: RegExp) => (Array.isArray(v) ? v.map(String) : String(v ?? '').split(split));
+
+/** The variation for clip number n (1-based): they rotate, so neighbouring clips never share a title. */
+export function variantFor(s: Pick<ProjectSettings, 'titleVariants'>, n: number, clipTitle: string): string {
+  const list = s.titleVariants;
+  return list.length ? list[(Math.max(1, n) - 1) % list.length]! : clipTitle;
+}
 
 /** Validate and store a project's settings (merged over what it had). Returns the full settings. */
 export function updateProjectSettings(id: string, patch: Record<string, unknown>, file = PROJECTS_FILE): ProjectSettings {
@@ -51,13 +79,32 @@ export function updateProjectSettings(id: string, patch: Record<string, unknown>
     const list = Array.isArray(patch.hashtags) ? patch.hashtags : String(patch.hashtags).split(/[\s,]+/);
     next.hashtags = [...new Set(list.map((t) => String(t).replace(/^#+/, '').trim()).filter(Boolean))].slice(0, 30);
   }
-  const templates: Array<[keyof ProjectSettings, number]> = [['youtubeTitle', 300], ['youtubeDescription', 5000], ['tiktokCaption', 2200]];
+  if (patch.mentions !== undefined) {
+    const list = [...new Set(asList(patch.mentions, /[\s,]+/).map((t) => t.replace(/^@+/, '').trim()).filter(Boolean))];
+    const bad = list.find((t) => !/^[\w.]{1,30}$/.test(t));
+    if (bad) throw new Error(`mentions: "@${bad}" is not a valid handle (letters, numbers, _ and . only)`);
+    next.mentions = list.slice(0, 10);
+  }
+  if (patch.titleConcept !== undefined) {
+    if (typeof patch.titleConcept !== 'string' || patch.titleConcept.length > 300) throw new Error('titleConcept must be text (max 300 chars)');
+    next.titleConcept = patch.titleConcept.trim();
+  }
+  if (patch.titleVariants !== undefined) {
+    const list = [...new Set(asList(patch.titleVariants, /\n/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    if (list.length > 100) throw new Error('titleVariants: at most 100 variations');
+    for (const v of list) {
+      if (v.length > 150) throw new Error(`titleVariants: "${v.slice(0, 40)}…" is longer than 150 chars`);
+      checkPlaceholders('titleVariants', v, VARIANT_PLACEHOLDERS);
+    }
+    next.titleVariants = list;
+  }
+  const templates: Array<[keyof ProjectSettings, number]> = [['youtubeTitle', 300], ['youtubeDescription', 5000], ['tiktokCaption', 2200], ['exportName', 200]];
   for (const [key, max] of templates) {
     const v = patch[key];
     if (v === undefined) continue;
     if (typeof v !== 'string' || v.length > max) throw new Error(`${key} must be text (max ${max} chars)`);
-    const unknown = [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).filter((n) => !PLACEHOLDERS.includes(n));
-    if (unknown.length) throw new Error(`${key}: unknown placeholder {${unknown[0]}} (use ${PLACEHOLDERS.map((n) => `{${n}}`).join(', ')})`);
+    checkPlaceholders(key, v, PLACEHOLDERS);
+    if (key === 'exportName' && !v.trim()) throw new Error('exportName must not be empty');
     (next as Record<string, unknown>)[key] = v;
   }
   if (patch.musicLevelDb !== undefined) {

@@ -72,16 +72,50 @@ describe('exportApproved', () => {
     expect(csv).toHaveLength(4); // header + 3 clips
     expect(fs.readFileSync(path.join(r1.dir, 'Second best.mp4'), 'utf8')).toBe('mp4 v1 c00100');
 
-    // Un-approve one clip of video 1 and retitle the other: files are removed / renamed.
+    // Un-approve one clip of video 1 and retitle the other: one file is removed, the rest move to
+    // their new names (video 2's clip no longer clashes, so it drops its " (2)").
     clips1[0]!.status = 'pending';
     clips1[1]!.title = 'La mejor, retitulada';
     fs.writeFileSync(path.join(work1, 'clips.json'), JSON.stringify({ videoId: 'v1', profile: 'podcast', configHash: 'h', clips: clips1 }));
     const r3 = exportApproved({ video: video1, workDir: work1, exportsRoot, projectName: 'Reental' });
-    expect(r3.removed.sort()).toEqual(['Second best.mp4', '¿La mejor.mp4']);
+    expect(r3.removed).toEqual(['Second best.mp4']);
+    expect(r3.renamed.sort()).toEqual(['Second best (2).mp4 → Second best.mp4', '¿La mejor.mp4 → La mejor, retitulada.mp4']);
+    expect(r3.copied).toEqual([]);
     const mp4s = fs.readdirSync(r1.dir).filter((f) => f.endsWith('.mp4')).sort((a, b) => a.localeCompare(b));
-    expect(mp4s).toEqual(['La mejor, retitulada.mp4','Second best (2).mp4']);
-    const manifest = JSON.parse(fs.readFileSync(path.join(r1.dir, 'manifest.json'), 'utf8')) as { clips: Array<{ file: string }> };
-    expect(manifest.clips.map((c) => c.file)).toEqual(mp4s);
+    expect(mp4s).toEqual(['La mejor, retitulada.mp4', 'Second best.mp4']);
+    expect(fs.readFileSync(path.join(r1.dir, 'Second best.mp4'), 'utf8')).toBe('mp4 v2 c00050');
+    const manifest = JSON.parse(fs.readFileSync(path.join(r1.dir, 'manifest.json'), 'utf8')) as { clips: Array<{ file: string; n: number }> };
+    expect(manifest.clips.map((c) => [c.n, c.file])).toEqual([[1, 'La mejor, retitulada.mp4'], [2, 'Second best.mp4']]);
+  });
+
+  it('numbers clips across the project folder and names them with nameFor, renumbering when a clip leaves', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clipper-export-'));
+    const exportsRoot = path.join(root, 'exports');
+    const variants = ['Invierte con poco', 'Ladrillo desde 100 €', 'Tu primer piso tokenizado'];
+    const nameFor = (n: number) => `${n}- ${variants[(n - 1) % variants.length]}`;
+    const clips1 = [clip('c00100', 100, 130, 'approved', 0.6, 'B'), clip('c00200', 200, 240, 'approved', 0.9, 'A')];
+    const work1 = makeWork(root, 'v1', clips1);
+    const video1 = fakeEntry(1, 'one.mp4', 'aaaaaaaaaaaa');
+    const r1 = exportApproved({ video: video1, workDir: work1, exportsRoot, projectName: 'Org', nameFor });
+    expect(r1.rows.map((r) => [r.n, r.clipId, r.file])).toEqual([[1, 'c00200', '1- Invierte con poco.mp4'], [2, 'c00100', '2- Ladrillo desde 100 €.mp4']]);
+
+    // The next video continues the numbering; its clips go after the ones already exported.
+    const work2 = makeWork(root, 'v2', [clip('c00050', 50, 80, 'approved', 0.99, 'C'), clip('c00060', 60, 90, 'approved', 0.1, 'D')]);
+    const video2 = fakeEntry(2, 'two.mp4', 'bbbbbbbbbbbb');
+    const r2 = exportApproved({ video: video2, workDir: work2, exportsRoot, projectName: 'Org', nameFor });
+    expect(r2.rows.map((r) => r.file)).toEqual(['3- Tu primer piso tokenizado.mp4', '4- Invierte con poco.mp4']);
+    expect(exportApproved({ video: video2, workDir: work2, exportsRoot, projectName: 'Org', nameFor }).renamed).toEqual([]); // stable
+
+    // Clip 1 is un-approved: everything after it moves up one number and takes that number's variation.
+    clips1[1]!.status = 'rejected';
+    fs.writeFileSync(path.join(work1, 'clips.json'), JSON.stringify({ videoId: 'v1', profile: 'podcast', configHash: 'h', clips: clips1 }));
+    const r3 = exportApproved({ video: video1, workDir: work1, exportsRoot, projectName: 'Org', nameFor });
+    expect(r3.removed).toEqual(['1- Invierte con poco.mp4']);
+    expect(r3.copied).toEqual([]);
+    const files = fs.readdirSync(r1.dir).filter((f) => f.endsWith('.mp4')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    expect(files).toEqual(['1- Invierte con poco.mp4', '2- Ladrillo desde 100 €.mp4', '3- Tu primer piso tokenizado.mp4']);
+    expect(files.map((f) => fs.readFileSync(path.join(r1.dir, f), 'utf8'))).toEqual(['mp4 v1 c00100', 'mp4 v2 c00050', 'mp4 v2 c00060']);
+    expect(fs.readdirSync(r1.dir).some((f) => f.endsWith('.tmp'))).toBe(false);
   });
 
   it('cleans up files from the old "<video>--<clip>--<slug>" naming', () => {

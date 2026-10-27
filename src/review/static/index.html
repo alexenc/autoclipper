@@ -46,6 +46,9 @@
     <section class="stage" aria-label="Player">
       <div class="player-wrap">
         <div class="mode" id="modeLabel">Rendered clip</div>
+        <div class="speed" role="group" aria-label="Playback speed" id="speedGroup" title="Playback speed (also &lt; and &gt;)">
+          <button data-speed="1">1×</button><button data-speed="1.25">1.25×</button><button data-speed="1.5">1.5×</button><button data-speed="2">2×</button>
+        </div>
         <button id="backToClip" class="btn back-btn" hidden>← Back to clip <kbd>Esc</kbd></button>
         <video id="player" controls playsinline preload="metadata"></video>
         <div class="face-layer" id="faceLayer" hidden>
@@ -292,10 +295,29 @@
     <form id="rulesForm" method="dialog">
       <h2>Project rules · <span id="rulesProjectName"></span></h2>
       <p class="hint">Applied to every upload of this project's clips, so titles and descriptions always follow the org's format.
-        Placeholders: <code>{title}</code> <code>{description}</code> <code>{hashtags}</code> <code>{project}</code> <code>{video}</code> <code>{date}</code></p>
+        Placeholders: <code>{variant}</code> <code>{n}</code> <code>{title}</code> <code>{description}</code> <code>{hashtags}</code> <code>{mentions}</code> <code>{project}</code> <code>{video}</code> <code>{date}</code>.
+        <code>{variant}</code> is the clip's title variation (its own title when there are none); <code>{title}</code> is the clip title.</p>
+      <div class="row2">
+        <label class="field">
+          <span>Fixed hashtags <small class="muted">({hashtags})</small></span>
+          <input id="rulesHashtags" type="text" placeholder="reental inversion inmobiliaria">
+        </label>
+        <label class="field">
+          <span>Fixed mentions <small class="muted">({mentions})</small></span>
+          <input id="rulesMentions" type="text" placeholder="reental.co">
+        </label>
+      </div>
       <label class="field">
-        <span>Hashtags on every upload <small class="muted">(without #)</small></span>
-        <input id="rulesHashtags" type="text" placeholder="reental inversion inmobiliaria">
+        <span>Title concept <small class="muted">(the one idea every title says)</small></span>
+        <input id="rulesConcept" type="text" maxlength="300" placeholder="Aprende a invertir en inmobiliario con poco capital">
+      </label>
+      <label class="field">
+        <span>Title variations <small class="muted">(one per line; clip 1 gets line 1, clip 2 line 2…, then they repeat · <span id="rulesVariantCount">0</span>)</small></span>
+        <textarea id="rulesVariants" rows="5" placeholder="Invierte en inmobiliario desde 100 €&#10;¿Poco capital? Así puedes invertir en ladrillo&#10;Menciona a {mentions} si quieres empezar a invertir"></textarea>
+      </label>
+      <label class="field">
+        <span>Export file name <small class="muted">(<span id="rulesExportExample"></span>)</small></span>
+        <input id="rulesExportName" type="text" maxlength="200" placeholder="{n}- {variant}">
       </label>
       <label class="field">
         <span>YouTube title <small class="muted">(max 100 chars after filling in)</small></span>
