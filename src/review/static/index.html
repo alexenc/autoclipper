@@ -33,6 +33,10 @@
 
   <main class="layout">
     <aside class="list" aria-label="Clips">
+      <label class="clip-set" title="Clip sets: what each interest preset finds in this video. Set clips aren't rendered until you approve them.">
+        <span>Clips</span>
+        <select id="clipSet" aria-label="Clip set"></select>
+      </label>
       <nav class="tabs" id="tabs" role="tablist">
         <button data-filter="all" class="tab active" role="tab">All <b id="cntAll">0</b></button>
         <button data-filter="pending" class="tab" role="tab">Pending <b id="cntPending">0</b></button>
@@ -338,6 +342,19 @@
           <output id="rulesMusicOut">100%</output>
         </div>
       </label>
+      <fieldset class="manage-project interests">
+        <legend>Clip interests · what the heatmap looks for</legend>
+        <div class="preset-bar">
+          <select id="rulesPreset" aria-label="Interest preset"></select>
+          <input id="rulesPresetName" type="text" maxlength="40" aria-label="Preset name">
+          <label title="Process uses this preset to fill the review list"><input id="rulesPresetActive" type="radio" name="activePreset"> Used by Process</label>
+          <button type="button" id="rulesPresetNew" class="btn sm" title="New preset, starting from these weights">＋ New</button>
+          <button type="button" id="rulesPresetDel" class="btn sm danger" title="Delete this preset">Delete</button>
+        </div>
+        <p class="hint">Each preset finds its own <b>clip set</b> per video (pick it above the clip list; nothing is rendered until you approve a clip). 0 = ignore, 5 = normal, 10 = double. Extra words (comma-separated) add to a topic.</p>
+        <div id="rulesInterests" class="interest-list"></div>
+        <button type="button" id="rulesAddTopic" class="btn sm">＋ Add topic</button>
+      </fieldset>
       <fieldset class="manage-project">
         <legend>Videos · <span id="rulesVideoCount"></span></legend>
         <div class="manage-row">

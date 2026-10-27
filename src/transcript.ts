@@ -108,7 +108,7 @@ export function editDistance(a: string, b: string, max = 2): number {
  * Find keyword occurrences in a word list. Keywords may be multi-word ("fuera de juego").
  * Matching is accent/case-insensitive; single words of 5+ chars also match at edit distance 1.
  */
-export function findKeywords(words: Word[], keywords: string[]): Array<{ index: number; t: number; keyword: string }> {
+export function findKeywords(words: Word[], keywords: string[], fuzzy = true): Array<{ index: number; t: number; keyword: string }> {
   const norm = words.map((w) => normalizeWord(w.w));
   const kws = keywords.map((k) => ({ raw: k, parts: normalizeWord(k).split(' ').filter(Boolean) })).filter((k) => k.parts.length);
   const hits: Array<{ index: number; t: number; keyword: string }> = [];
@@ -122,7 +122,7 @@ export function findKeywords(words: Word[], keywords: string[]): Array<{ index: 
         const w = norm[i + j]!;
         if (w === p) return true;
         exact = false;
-        return k.parts.length === 1 && p.length >= 5 && editDistance(w, p, 1) <= 1;
+        return fuzzy && k.parts.length === 1 && p.length >= 5 && editDistance(w, p, 1) <= 1;
       });
       if (ok && (!best || (exact && !best.exact))) best = { keyword: k.raw, exact };
     }

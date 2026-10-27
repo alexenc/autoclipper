@@ -435,7 +435,7 @@ function pollJob() {
     try {
       const job = await api('GET', `/api/jobs/${state.videoId}`);
       renderJob(job);
-      if (!job || job.state !== 'running') {
+      if (!job || (job.state !== 'running' && job.state !== 'queued')) {
         clearInterval(state.pollTimer);
         state.pollTimer = null;
         if (job && job.state === 'error') toast(job.error, true);
@@ -452,6 +452,39 @@ function pollJob() {
 
 // ------------------------------------------------------------ clips
 
+// ------------------------------------------------------------ clip sets (one per interest preset)
+
+state.clipSet = '';
+state.setsVideo = null;
+/** Fill the clip-set menu for the current video: review list, each preset's set, all sets. */
+async function loadSetOptions() {
+  if (state.setsVideo === state.videoId) return;
+  state.setsVideo = state.videoId;
+  let sets = [];
+  let active = null;
+  try {
+    ({ sets, active } = await api('GET', `/api/videos/${state.videoId}/sets`));
+  } catch {
+    /* no presets: review list only */
+  }
+  $('clipSet').innerHTML = [
+    '<option value="">Review list (approved + processed)</option>',
+    ...sets.map((s) => `<option value="${esc(s.id)}">Set: ${esc(s.name)}${s.id === active ? ' · used by Process' : ''}</option>`),
+    sets.length > 1 ? '<option value="all">All sets</option>' : '',
+  ].join('');
+  if (![...$('clipSet').options].some((o) => o.value === state.clipSet)) state.clipSet = '';
+  $('clipSet').value = state.clipSet;
+}
+$('clipSet').addEventListener('change', async (e) => {
+  state.clipSet = e.target.value;
+  $('clipSet').disabled = true;
+  try {
+    await loadClips();
+  } finally {
+    $('clipSet').disabled = false;
+  }
+});
+
 async function loadClips({ keepSelection = false, reloadPlayer = false } = {}) {
   if (!state.videoId) {
     state.data = null;
@@ -463,7 +496,17 @@ async function loadClips({ keepSelection = false, reloadPlayer = false } = {}) {
     showClip();
     return;
   }
-  state.data = await api('GET', `/api/videos/${state.videoId}/clips`);
+  await loadSetOptions();
+  try {
+    state.data = await api('GET', `/api/videos/${state.videoId}/clips${state.clipSet ? `?set=${encodeURIComponent(state.clipSet)}` : ''}`);
+  } catch (e) {
+    // A set needs a processed video; fall back to the review list.
+    if (!state.clipSet) throw e;
+    toast(e.message, true);
+    state.clipSet = '';
+    $('clipSet').value = '';
+    state.data = await api('GET', `/api/videos/${state.videoId}/clips`);
+  }
   if (!keepSelection || !selectedClip()) state.selected = clips()[0] ? clips()[0].id : null;
   renderList();
   renderControls();
@@ -489,8 +532,9 @@ function renderList() {
     .map((c) => {
       const len = (c.end - c.start).toFixed(0);
       const img = c.media ? `<img src="${c.media.jpg}" alt="" loading="lazy">` : '<div class="noimg"></div>';
-      const stale = c.stale ? '<span class="status stale">needs render</span>' : '';
-      const chips = c.reasons.slice(0, 3).map((r) => `<span class="chip">${esc(r)}</span>`).join('');
+      const stale = !c.inReview ? '<span class="status cand" title="From a clip set: preview plays the source; approve to add and render it">not rendered</span>' : c.stale ? '<span class="status stale">needs render</span>' : '';
+      const sets = state.clipSet === 'all' ? (c.sets || []).map((s) => `<span class="chip set" title="Found by this preset">${esc(s)}</span>`).join('') : '';
+      const chips = sets + c.reasons.slice(0, 3).map((r) => `<span class="chip">${esc(r)}</span>`).join('');
       return `<li class="clip ${c.status} ${c.id === state.selected ? 'sel' : ''}" data-id="${c.id}">
         ${img}
         <div>
@@ -548,8 +592,12 @@ function showClip() {
     p.removeAttribute('src');
     p.removeAttribute('poster');
     p.load();
+    // Nothing rendered yet (e.g. a clip-set candidate): preview its range on the source instead.
+    playSource(c.start, c.end, false);
+    $('modeLabel').textContent = `Source preview · not rendered · ${(c.end - c.start).toFixed(1)} s`;
+    $('backToClip').hidden = true;
   }
-  $('staleBanner').hidden = !c.stale;
+  $('staleBanner').hidden = !c.stale || !c.media;
 }
 
 function playSource(from, to, autoplay = true) {
@@ -663,8 +711,12 @@ async function patch(changes, okMsg) {
   const c = selectedClip();
   if (!c) return;
   try {
-    await api('PATCH', `/api/videos/${state.videoId}/clips/${c.id}`, changes);
+    const res = await api('PATCH', `/api/videos/${state.videoId}/clips/${c.id}`, changes);
     await loadClips({ keepSelection: true });
+    if (res.renderJob) {
+      okMsg = `${okMsg ? `${okMsg} · ` : ''}Rendering it now (queued behind other jobs)`;
+      pollJob();
+    }
     const now = selectedClip();
     if (now) $('staleBanner').hidden = !now.stale;
     if (okMsg) toast(okMsg);
@@ -897,7 +949,101 @@ function renderRulesButton() {
   $('projectRulesBtn').title = p ? `Upload rules, music level, move videos or delete ${p.name}` : 'Pick a project (or a video in one) to manage it';
 }
 let rulesDefaults = null;
+// Clip interests: one row per topic (built-ins first), weight 0-10 and extra words.
+let rulesTopics = {};
+function interestRow(i) {
+  const t = rulesTopics[i.topic];
+  const row = document.createElement('div');
+  row.className = 'interest-row';
+  row.dataset.topic = i.topic;
+  row.innerHTML = `<span class="name">${esc(t ? t.label : i.topic)}<small>${esc(t ? t.hint : 'your words only')}</small></span>
+    <input type="range" min="0" max="10" step="0.5" value="${i.weight}" aria-label="${esc(i.topic)} weight">
+    <output>${i.weight}</output>
+    ${i.topic === 'expressiveness' ? '<span class="muted">audio energy + speech rate</span>' : `<input type="text" placeholder="${t ? 'extra words, e.g. paraguay, valencia' : 'words, comma-separated'}" value="${esc((i.keywords || []).join(', '))}">`}
+    ${t ? '<span></span>' : '<button type="button" class="del" title="Remove topic">✕</button>'}`;
+  const range = row.querySelector('input[type=range]');
+  const sync = () => {
+    row.querySelector('output').textContent = range.value;
+    row.classList.toggle('off', Number(range.value) === 0);
+  };
+  range.addEventListener('input', sync);
+  row.querySelector('.del')?.addEventListener('click', () => row.remove());
+  sync();
+  return row;
+}
+function fillInterests(list) {
+  $('rulesInterests').replaceChildren(...list.map(interestRow));
+}
+function readInterests() {
+  return [...$('rulesInterests').querySelectorAll('.interest-row')].map((row) => {
+    const words = row.querySelector('input[type=text]');
+    return { topic: row.dataset.topic, weight: Number(row.querySelector('input[type=range]').value), keywords: words ? words.value : [] };
+  });
+}
+$('rulesAddTopic').addEventListener('click', () => {
+  const name = (window.prompt('Topic name (e.g. "real estate", "crypto")') || '').trim().toLowerCase();
+  if (!name) return;
+  if ([...$('rulesInterests').children].some((r) => r.dataset.topic === name)) return toast(`"${name}" is already there`, true);
+  const row = interestRow({ topic: name, weight: 5, keywords: [] });
+  $('rulesInterests').append(row);
+  row.querySelector('input[type=text]').focus();
+});
+
+// Interest presets: edited in memory, sent as a whole on Save.
+const presetEdit = { list: [], current: 0, active: null };
+function storePreset() {
+  const p = presetEdit.list[presetEdit.current];
+  if (!p) return;
+  p.interests = readInterests();
+  p.name = $('rulesPresetName').value.trim() || p.name;
+}
+function showPreset(i) {
+  presetEdit.current = i;
+  const p = presetEdit.list[i];
+  $('rulesPreset').innerHTML = presetEdit.list.map((x, k) => `<option value="${k}">${esc(x.name)}${x.id === presetEdit.active ? ' ★' : ''}</option>`).join('');
+  $('rulesPreset').value = String(i);
+  $('rulesPresetName').value = p.name;
+  $('rulesPresetActive').checked = p.id === presetEdit.active;
+  $('rulesPresetDel').disabled = presetEdit.list.length < 2;
+  fillInterests(p.interests);
+}
+function fillPresets(s) {
+  presetEdit.list = s.presets.map((p) => ({ ...p, interests: p.interests.map((i) => ({ ...i })) }));
+  presetEdit.active = s.activePreset;
+  showPreset(Math.max(0, presetEdit.list.findIndex((p) => p.id === s.activePreset)));
+}
+function presetPayload() {
+  storePreset();
+  return { presets: presetEdit.list.map(({ id, name, interests }) => ({ id, name, interests })), activePreset: presetEdit.active };
+}
+$('rulesPreset').addEventListener('change', (e) => {
+  storePreset();
+  showPreset(Number(e.target.value));
+});
+$('rulesPresetActive').addEventListener('change', () => {
+  storePreset();
+  presetEdit.active = presetEdit.list[presetEdit.current].id;
+  showPreset(presetEdit.current);
+});
+$('rulesPresetNew').addEventListener('click', () => {
+  storePreset();
+  const name = (window.prompt('Preset name (e.g. "Places + economy", "Stories")') || '').trim();
+  if (!name) return;
+  if (presetEdit.list.some((p) => p.name.toLowerCase() === name.toLowerCase())) return toast(`"${name}" already exists`, true);
+  // A new id the server will slug; starts from the weights on screen.
+  presetEdit.list.push({ id: `new-${Date.now().toString(36)}`, name, interests: readInterests() });
+  showPreset(presetEdit.list.length - 1);
+});
+$('rulesPresetDel').addEventListener('click', () => {
+  const p = presetEdit.list[presetEdit.current];
+  if (!p || presetEdit.list.length < 2 || !confirm(`Delete preset "${p.name}"? Its clip sets are recomputed if you add it again; reviewed clips stay.`)) return;
+  presetEdit.list.splice(presetEdit.current, 1);
+  if (presetEdit.active === p.id) presetEdit.active = presetEdit.list[0].id;
+  showPreset(0);
+});
+
 function fillRules(s) {
+  fillPresets(s);
   $('rulesHashtags').value = s.hashtags.join(' ');
   $('rulesMentions').value = s.mentions.map((m) => `@${m}`).join(' ');
   $('rulesConcept').value = s.titleConcept;
@@ -916,6 +1062,7 @@ async function openRules() {
   try {
     const res = await api('GET', `/api/projects/${p.id}/settings`);
     rulesDefaults = res.defaults;
+    rulesTopics = res.topics || {};
     $('rulesProjectName').textContent = res.project.name;
     $('rulesDialog').dataset.project = res.project.id;
     fillRules(res.settings);
@@ -938,9 +1085,11 @@ async function saveRules(e) {
       youtubeDescription: $('rulesYtDesc').value,
       tiktokCaption: $('rulesTtCaption').value,
       musicLevelDb: Number($('rulesMusic').value),
+      ...presetPayload(),
     });
     $('rulesDialog').close();
-    toast('Project rules saved (music level changes need a Re-render)');
+    toast('Project settings saved. Clip sets update the next time you open them; Process uses the ★ preset.');
+    state.setsVideo = null;
     await loadClips({ keepSelection: true });
   } catch (err) {
     toast(err.message, true);
@@ -1018,7 +1167,16 @@ for (const id of ['rulesVariants', 'rulesExportName', 'rulesMentions', 'rulesHas
 $('projectRulesBtn').addEventListener('click', openRules);
 $('rulesForm').addEventListener('submit', saveRules);
 $('rulesCancel').addEventListener('click', () => $('rulesDialog').close());
-$('rulesReset').addEventListener('click', () => rulesDefaults && fillRules(rulesDefaults));
+$('rulesReset').addEventListener('click', () => {
+  if (!rulesDefaults) return;
+  // Texts and music back to defaults; presets stay, the one shown gets the default weights.
+  storePreset();
+  const keep = { list: presetEdit.list, current: presetEdit.current, active: presetEdit.active };
+  fillRules(rulesDefaults);
+  Object.assign(presetEdit, keep);
+  presetEdit.list[keep.current].interests = rulesDefaults.interests.map((i) => ({ ...i }));
+  showPreset(keep.current);
+});
 $('rulesMusic').addEventListener('input', () => showLevel($('rulesMusic'), $('rulesMusicOut')));
 
 $('publishForm').addEventListener('submit', submitPublish);

@@ -7,7 +7,7 @@ import { probeVideo, scanVideos } from '../src/catalog.js';
 import { resolveConfig } from '../src/config.js';
 import { RunLogger } from '../src/log.js';
 import { PROFILES_DIR } from '../src/paths.js';
-import { acquireLock, buildContext, hasStaleLock, readClipsDoc, readLock, runPipeline } from '../src/pipeline.js';
+import { acquireLock, buildContext, hasStaleLock, readClipsDoc, readLock, runPipeline, writeClipsDoc } from '../src/pipeline.js';
 import { Publisher } from '../src/publish/index.js';
 import { saveTokens } from '../src/publish/oauth.js';
 import { startReviewServer } from '../src/review/server.js';
@@ -157,7 +157,7 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
   const waitJob = async () => {
     for (let i = 0; i < 300; i++) {
       const { body } = await call('GET', `/api/jobs/${videoId}`);
-      if (body && body.state !== 'running') return body;
+      if (body && body.state !== 'running' && body.state !== 'queued') return body;
       await new Promise((r) => setTimeout(r, 200));
     }
     throw new Error('job did not finish');
@@ -206,12 +206,15 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect(feedback[0].changes.status).toEqual(['pending', 'approved']);
   });
 
-  it('re-renders one clip with the new bounds and refuses edits while busy', async () => {
+  it('re-renders one clip with the new bounds; review edits stay allowed, processing waits', async () => {
     const dir = path.join(workDir, videoId);
     const started = await call('POST', `/api/videos/${videoId}/clips/${clipId}/render`);
     expect(started.status).toBe(202);
-    const busy = await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { title: 'x' });
-    expect(busy.status).toBe(409);
+    // Approving/editing other clips while one renders is fine (render on approve queues up)...
+    const title = readClipsDoc(dir).clips[0]!.title;
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { title })).status).toBe(200);
+    // ...but re-processing (which rewrites the clip list) is refused until the render is done.
+    expect((await call('POST', `/api/videos/${videoId}/process`)).status).toBe(409);
     const job = await waitJob();
     expect(job.state).toBe('done');
     const c = readClipsDoc(dir).clips[0]!;
@@ -474,6 +477,36 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect(job.state).toBe('done');
     const c = readClipsDoc(path.join(workDir, videoId)).clips.find((x) => x.id === clipId)!;
     expect(c).toMatchObject({ status: 'approved', title: 'Beep!' });
+  }, 60_000);
+
+  it('clip sets: a preset finds candidates; approving one adds it to the review list and renders it', async () => {
+    expect((await call('GET', `/api/videos/${videoId}/sets`)).body).toEqual({ active: 'default', sets: [{ id: 'default', name: 'Default' }] });
+    const first = await call('GET', `/api/videos/${videoId}/clips?set=default`);
+    expect(first.status).toBe(200);
+    expect(first.body.clips.every((c: { inReview: boolean }) => c.inReview)).toBe(true); // Default = what Process picked
+    expect((await call('GET', `/api/videos/${videoId}/clips?set=nope`)).status).toBe(404);
+
+    // Pretend the preset also found a moment the review list doesn't have (same cache key, so it's used as is).
+    const setFile = path.join(workDir, videoId, 'sets', 'default.json');
+    const set = JSON.parse(fs.readFileSync(setFile, 'utf8'));
+    set.clips.push({ ...set.clips[0], id: 'c00002', start: 1, end: 9, peak: 4, title: 'Candidate', status: 'pending', reasons: [] });
+    fs.writeFileSync(setFile, JSON.stringify(set));
+    const listed = (await call('GET', `/api/videos/${videoId}/clips?set=default`)).body.clips.find((c: { id: string }) => c.id === 'c00002');
+    expect(listed).toMatchObject({ inReview: false, media: null, sets: ['Default'], status: 'pending' });
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips.some((c: { id: string }) => c.id === 'c00002')).toBe(false);
+
+    const approved = await call('PATCH', `/api/videos/${videoId}/clips/c00002`, { status: 'approved' });
+    expect(approved.status).toBe(200);
+    expect(approved.body.renderJob).toBeTruthy();
+    expect(readClipsDoc(path.join(workDir, videoId)).clips.find((c) => c.id === 'c00002')).toMatchObject({ status: 'approved', title: 'Candidate' });
+    expect((await waitJob()).state).toBe('done');
+    const after = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips.find((c: { id: string }) => c.id === 'c00002');
+    expect(after).toMatchObject({ inReview: true, stale: false });
+    expect(after.media).toBeTruthy();
+
+    // Back to how the other tests expect the review list.
+    const doc = readClipsDoc(path.join(workDir, videoId));
+    writeClipsDoc(path.join(workDir, videoId), { ...doc, clips: doc.clips.filter((c) => c.id !== 'c00002') });
   }, 60_000);
 
   it('project rules shape the upload texts; music level per project and per clip', async () => {

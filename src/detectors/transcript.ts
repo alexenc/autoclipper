@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { clamp01, movingAverage, rollingRobustZ } from '../timeseries.js';
-import { allWords, findKeywords, transcriptPath, type Transcript } from '../transcript.js';
+import type { TopicConfig } from '../interests.js';
+import { allWords, findKeywords, transcriptPath, type Transcript, type Word } from '../transcript.js';
 import { findWhisper, resolvePrompt, transcribe } from '../whisper.js';
 import { num, type Detector, type PointEvent, type ScoreTimeline, type VideoContext } from './base.js';
 
@@ -57,20 +58,22 @@ export const transcriptDetector: Detector = {
   name: 'transcript',
   version: 2,
   async run(ctx, cfg): Promise<ScoreTimeline> {
-    const keywords = stringList(cfg, 'keywords');
     const kwWindow = num(cfg, 'keyword_window_s', 3);
     const kwWeight = num(cfg, 'keyword_weight', 0.7);
     const baselineS = num(cfg, 'baseline_s', 300);
+    const rateWeight = num(cfg, 'rate_weight', 1);
+    // Project interests: weighted topics; without them, the profile's keyword list at weight 1.
+    const topics = topicList(cfg) ?? [{ name: 'hooks', weight: 1, keywords: stringList(cfg, 'keywords') }];
 
     const t = await ensureTranscript(ctx, this.progress);
     const words = allWords(t);
     const n = Math.ceil(ctx.video.durationS);
 
-    const hits = findKeywords(words, keywords);
+    const hits = topics.flatMap((topic) => topicHits(words, topic).map((h) => ({ ...h, topic: topic.name, weight: topic.weight })));
     const kw = new Float64Array(n);
     for (const h of hits) {
       const s = Math.min(n - 1, Math.floor(h.t));
-      for (let k = Math.max(0, s - kwWindow); k <= Math.min(n - 1, s + kwWindow); k++) kw[k] = kw[k]! + 1;
+      for (let k = Math.max(0, s - kwWindow); k <= Math.min(n - 1, s + kwWindow); k++) kw[k] = kw[k]! + h.weight;
     }
 
     const rate = new Float64Array(n);
@@ -84,14 +87,39 @@ export const transcriptDetector: Detector = {
     for (let i = 0; i < n; i++) {
       const kwScore = clamp01(kw[i]! / 2);
       const rateScore = clamp01(rateZ[i]! / 3);
-      scores[i] = clamp01(kwWeight * kwScore + (1 - kwWeight) * rateScore);
+      scores[i] = clamp01(kwWeight * kwScore + (1 - kwWeight) * rateWeight * rateScore);
     }
 
-    const events: PointEvent[] = hits.map((h) => ({ t: h.t, label: 'keyword', confidence: 1, meta: { keyword: h.keyword, word: words[h.index]!.w } }));
+    const events: PointEvent[] = hits
+      .sort((a, b) => a.t - b.t)
+      .map((h) => ({ t: h.t, label: 'keyword', confidence: Math.min(1, h.weight), meta: { keyword: h.keyword, topic: h.topic, word: words[h.index]!.w } }));
+    const perTopic = Object.fromEntries(topics.map((tp) => [`hits_${tp.name}`, hits.filter((h) => h.topic === tp.name).length]));
     return {
       scores,
       events,
-      stats: { words: words.length, keywordHits: hits.length, wordsPerMin: (words.length / ctx.video.durationS) * 60 },
+      stats: { words: words.length, keywordHits: hits.length, wordsPerMin: (words.length / ctx.video.durationS) * 60, ...perTopic },
     };
   },
 };
+
+function topicList(cfg: Record<string, unknown>): TopicConfig[] | null {
+  const v = cfg.topics;
+  if (v === undefined) return null;
+  if (!Array.isArray(v)) throw new Error('detector option "topics" must be a list');
+  return v as TopicConfig[];
+}
+
+/** Numbers, amounts and percentages as whisper writes them ("15%", "3.000", "2024", "1,5"). */
+const NUMBER = /\d/;
+
+/** A topic's hits: its keywords (exact for place names) plus numbers when the topic counts them. */
+export function topicHits(words: Word[], topic: Pick<TopicConfig, 'keywords' | 'exact' | 'numbers'>): Array<{ index: number; t: number; keyword: string }> {
+  const hits = findKeywords(words, topic.keywords, !topic.exact);
+  if (topic.numbers) {
+    const taken = new Set(hits.map((h) => h.index));
+    words.forEach((w, index) => {
+      if (!taken.has(index) && NUMBER.test(w.w)) hits.push({ index, t: w.start, keyword: w.w.replace(/[^\d%.,€$]/g, '') || w.w });
+    });
+  }
+  return hits;
+}

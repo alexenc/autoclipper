@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
+import { DEFAULT_INTERESTS, normalizeInterests, type Interest } from './interests.js';
 import { ROOT } from './paths.js';
 
 /** A group of videos (e.g. one client or one show) shown together in the review UI. */
@@ -31,6 +32,20 @@ export interface ProjectSettings {
   tiktokCaption: string;
   /** Music bed level for this project's clips, in dB on top of the profile (each clip can add its own). */
   musicLevelDb: number;
+  /**
+   * Named interest presets: each finds its own clip set per video (computed without rendering).
+   * The active one also drives Process, and its weights are mirrored in `interests`.
+   */
+  presets: InterestPreset[];
+  activePreset: string;
+  /** The active preset's interests (weights 0-10, 5 = normal). */
+  interests: Interest[];
+}
+
+export interface InterestPreset {
+  id: string;
+  name: string;
+  interests: Interest[];
 }
 
 export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
@@ -43,12 +58,52 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   youtubeDescription: '{description}\n\n{hashtags}',
   tiktokCaption: '{title} {hashtags}',
   musicLevelDb: 0,
+  presets: [{ id: 'default', name: 'Default', interests: DEFAULT_INTERESTS }],
+  activePreset: 'default',
+  interests: DEFAULT_INTERESTS,
 };
 
 export const MUSIC_LEVEL_RANGE_DB = 12;
 
 export function projectSettings(p: Project | null | undefined): ProjectSettings {
-  return { ...DEFAULT_PROJECT_SETTINGS, ...(p?.settings ?? {}) };
+  const s = { ...DEFAULT_PROJECT_SETTINGS, ...(p?.settings ?? {}) };
+  return { ...s, ...presetsOf(p?.settings) };
+}
+
+/**
+ * Presets as stored, or built from the older single `interests` field: a "Default" preset plus,
+ * when those interests were customised, a "Custom" one that stays active.
+ */
+function presetsOf(stored: Partial<ProjectSettings> | undefined): Pick<ProjectSettings, 'presets' | 'activePreset' | 'interests'> {
+  let presets = stored?.presets?.length ? stored.presets : null;
+  let active = stored?.activePreset;
+  if (!presets) {
+    const legacy = normalizeInterests(stored?.interests);
+    const custom = JSON.stringify(legacy) !== JSON.stringify(normalizeInterests(DEFAULT_INTERESTS));
+    presets = [{ id: 'default', name: 'Default', interests: DEFAULT_INTERESTS }, ...(custom ? [{ id: 'custom', name: 'Custom', interests: legacy }] : [])];
+    active = custom ? 'custom' : 'default';
+  }
+  presets = presets.map((x) => ({ ...x, interests: normalizeInterests(x.interests) }));
+  const activePreset = presets.some((x) => x.id === active) ? active! : presets[0]!.id;
+  return { presets, activePreset, interests: presets.find((x) => x.id === activePreset)!.interests };
+}
+
+/** Validate a list of interests (from the settings dialog or the API). */
+function validInterests(raw: unknown, where: string): Interest[] {
+  if (!Array.isArray(raw) || raw.length > 30) throw new Error(`${where} must be a list of at most 30 topics`);
+  const seen = new Set<string>();
+  return raw.map((item) => {
+    const r = (item ?? {}) as Record<string, unknown>;
+    const topic = String(r.topic ?? '').trim().toLowerCase();
+    if (!/^[\p{L}\d _-]{1,30}$/u.test(topic)) throw new Error(`${where}: "${topic}" is not a valid topic name (1-30 letters, numbers, spaces)`);
+    if (seen.has(topic)) throw new Error(`${where}: "${topic}" appears twice`);
+    seen.add(topic);
+    const weight = Number(r.weight);
+    if (!Number.isFinite(weight) || weight < 0 || weight > 10) throw new Error(`${where}: ${topic} weight must be between 0 and 10`);
+    const keywords = [...new Set(asList(r.keywords ?? [], /[,\n]+/).map((k) => k.trim().toLowerCase()).filter(Boolean))];
+    if (keywords.length > 200 || keywords.some((k) => k.length > 40)) throw new Error(`${where}: ${topic} has too many or too long keywords (max 200, 40 chars each)`);
+    return { topic, weight: Math.round(weight * 2) / 2, ...(keywords.length ? { keywords } : {}) };
+  });
 }
 
 const PLACEHOLDERS = ['title', 'variant', 'n', 'description', 'hashtags', 'mentions', 'project', 'video', 'date'];
@@ -106,6 +161,38 @@ export function updateProjectSettings(id: string, patch: Record<string, unknown>
     checkPlaceholders(key, v, PLACEHOLDERS);
     if (key === 'exportName' && !v.trim()) throw new Error('exportName must not be empty');
     (next as Record<string, unknown>)[key] = v;
+  }
+  // Presets: a full list replaces the stored one; `interests` alone edits the active preset.
+  const current = presetsOf(p.settings);
+  let presets = current.presets;
+  let activePreset = current.activePreset;
+  if (patch.presets !== undefined) {
+    if (!Array.isArray(patch.presets) || !patch.presets.length || patch.presets.length > 12) throw new Error('presets must be a list of 1-12 presets');
+    const ids = new Set<string>();
+    presets = patch.presets.map((raw, i) => {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const name = String(r.name ?? '').trim();
+      if (!name || name.length > 40) throw new Error(`presets[${i}]: name must be 1-40 characters`);
+      let id = typeof r.id === 'string' && /^[a-z0-9-]{1,40}$/.test(r.id) ? r.id : projectSlug(name);
+      for (let k = 2; ids.has(id); k++) id = `${projectSlug(name)}-${k}`;
+      ids.add(id);
+      return { id, name, interests: normalizeInterests(validInterests(r.interests ?? [], `presets[${i}] "${name}"`)) };
+    });
+    if (new Set(presets.map((x) => x.name.toLowerCase())).size !== presets.length) throw new Error('presets: names must be different');
+  }
+  if (patch.activePreset !== undefined) activePreset = String(patch.activePreset);
+  if (!presets.some((x) => x.id === activePreset)) {
+    if (patch.activePreset !== undefined) throw new Error(`activePreset: unknown preset "${activePreset}"`);
+    activePreset = presets[0]!.id;
+  }
+  if (patch.interests !== undefined) {
+    const interests = normalizeInterests(validInterests(patch.interests, 'interests'));
+    presets = presets.map((x) => (x.id === activePreset ? { ...x, interests } : x));
+  }
+  if (patch.presets !== undefined || patch.activePreset !== undefined || patch.interests !== undefined) {
+    next.presets = presets;
+    next.activePreset = activePreset;
+    delete next.interests;
   }
   if (patch.musicLevelDb !== undefined) {
     const v = Number(patch.musicLevelDb);

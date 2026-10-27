@@ -5,7 +5,7 @@ import { cutClips, cutClipsByContext, mergeHumanEdits, type Clip } from './bound
 import { buildAss } from './captions.js';
 import type { VideoEntry } from './catalog.js';
 import { configHash, type ResolvedConfig } from './config.js';
-import type { VideoContext } from './detectors/base.js';
+import type { PointEvent, VideoContext } from './detectors/base.js';
 import { DETECTORS } from './detectors/index.js';
 import { fuse, type Candidate } from './fusion.js';
 import { wordFrequencies } from './highlight.js';
@@ -19,6 +19,7 @@ import { makeThumbnail, renderClip, RENDER_PARAMS } from './render.js';
 import { loadSignal, loadSignalMeta, saveSignal, writeFloat32 } from './signals.js';
 import { ensureLoudness, musicFor, type MusicMix, type Track } from './music.js';
 import { loadProjects, projectSettings } from './projects.js';
+import { applyInterests, type Interest } from './interests.js';
 import { planBroll, stockPath, type BrollInsert } from './broll.js';
 import { loadStock, type StockClip } from './stock.js';
 import { stageDone, STAGES, type Stage } from './status.js';
@@ -62,7 +63,10 @@ const CANDIDATE_FACTOR = 3;
 export function buildContext(video: VideoEntry, cfg: ResolvedConfig, workDir: string, ffmpeg: string, log: RunLogger, projectsFile?: string): PipelineContext {
   const p = ingestPaths(workDir);
   const project = video.project ? loadProjects(projectsFile).find((x) => x.id === video.project) : null;
-  return { video, profile: cfg.profile, workDir, proxyPath: p.proxy, audioPath: p.audio, cfg, ffmpeg, log, projectMusicDb: projectSettings(project).musicLevelDb };
+  const settings = projectSettings(project);
+  // The project's interest weights reshape the detectors (and so the heatmap and which clips are found).
+  const profile = applyInterests(cfg.profile, project ? settings.interests : undefined);
+  return { video, profile, workDir, proxyPath: p.proxy, audioPath: p.audio, cfg, ffmpeg, log, projectMusicDb: settings.musicLevelDb };
 }
 
 function stagesFile(workDir: string): string {
@@ -458,7 +462,52 @@ async function stageFuse(ctx: PipelineContext): Promise<string> {
  * plus keyword reason chips. Pure with respect to the work dir (reads only), so the benchmark can
  * run it for detector subsets without touching clips.json.
  */
-export function selectClips(ctx: PipelineContext, candidates: Candidate[]): { clips: Clip[]; how: string } {
+/** A preset's clip list for one video: what Process would pick with those interests, not rendered. */
+export interface ClipSet {
+  presetId: string;
+  name: string;
+  /** Changes when the interests, the profile or the analysis change (then the set is recomputed). */
+  key: string;
+  computedAt: string;
+  clips: Clip[];
+  /** The fused interest curve (1 value/s) behind this set: the heatmap for this preset. */
+  fused: number[];
+}
+
+const setsDir = (workDir: string) => path.join(workDir, 'sets');
+
+/**
+ * The clip set for an interest preset, from cache when still valid. Re-scores the transcript with
+ * the preset's topics in memory and reuses the cached audio/scene signals, so it takes seconds and
+ * never touches clips.json, the saved signals or the renders. Needs a processed video.
+ */
+export async function clipSet(ctx: PipelineContext, preset: { id: string; name: string; interests: Interest[] }): Promise<ClipSet> {
+  const profile = applyInterests(ctx.cfg.profile, preset.interests);
+  const pctx: PipelineContext = { ...ctx, profile };
+  const key = stageHashes(pctx).stage.cut;
+  const file = path.join(setsDir(ctx.workDir), `${preset.id}.json`);
+  if (fs.existsSync(file)) {
+    const cached = JSON.parse(fs.readFileSync(file, 'utf8')) as ClipSet;
+    if (cached.key === key) return { ...cached, name: preset.name };
+  }
+  if (!fs.existsSync(path.join(ctx.workDir, 'clips.json'))) throw new Error('process the video first');
+  const tcfg = profile.detectors.transcript;
+  const signals = loadEnabledSignals(pctx);
+  let events: PointEvent[] | undefined;
+  if (tcfg && DETECTORS.transcript && loadTranscript(ctx.workDir)) {
+    const tl = await DETECTORS.transcript.run(pctx, tcfg);
+    signals.transcript = tl.scores;
+    events = tl.events;
+  }
+  const weights = Object.fromEntries(Object.entries(profile.detectors).map(([k, v]) => [k, v.weight]));
+  const res = fuse(signals, weights, profile.fusion, profile.boundaries.top_n * CANDIDATE_FACTOR);
+  const set: ClipSet = { presetId: preset.id, name: preset.name, key, computedAt: new Date().toISOString(), clips: selectClips(pctx, res.candidates, events).clips, fused: Array.from(res.fused, (v) => Math.round(v * 1000) / 1000) };
+  fs.mkdirSync(setsDir(ctx.workDir), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(set, null, 2));
+  return set;
+}
+
+export function selectClips(ctx: PipelineContext, candidates: Candidate[], transcriptEvents?: PointEvent[]): { clips: Clip[]; how: string } {
   const b = ctx.profile.boundaries;
   const transcript = b.mode === 'fixed' ? null : loadTranscript(ctx.workDir);
   if (b.mode === 'transcript' && !transcript) throw new Error('boundaries.mode is "transcript" but there is no transcript.json; enable the transcript detector.');
@@ -476,7 +525,7 @@ export function selectClips(ctx: PipelineContext, candidates: Candidate[]): { cl
   }
 
   // Keyword chips (e.g. "dinero") from the transcript detector's events inside each clip.
-  const kwEvents = loadSignal(ctx.workDir, 'transcript')?.timeline.events ?? [];
+  const kwEvents = transcriptEvents ?? loadSignal(ctx.workDir, 'transcript')?.timeline.events ?? [];
   for (const clip of clips) {
     const kws = [...new Set(kwEvents.filter((e) => e.t >= clip.start && e.t <= clip.end).map((e) => String(e.meta?.keyword ?? e.label)))];
     clip.reasons.push(...kws.slice(0, 3).map((k) => `"${k}"`));

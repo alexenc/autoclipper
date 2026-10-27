@@ -16,6 +16,8 @@ import { videoWorkDir } from '../paths.js';
 import {
   acquireLock,
   buildContext,
+  clipSet,
+  type ClipSet,
   hasStaleLock,
   readClipsDoc,
   readLock,
@@ -33,6 +35,7 @@ import { loadTracks } from '../music.js';
 import { loadStock } from '../stock.js';
 import { PLATFORMS, Publisher, type Platform, type PublishRecord } from '../publish/index.js';
 import { applyUploadRules, exportBaseName } from '../publish/rules.js';
+import { BUILTIN_TOPICS } from '../interests.js';
 import { readFloat32 } from '../signals.js';
 import { STAGES } from '../status.js';
 
@@ -171,8 +174,8 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
    * Run a job in the background. Heavy jobs need the processing slot: started from the UI they
    * fail fast with 409 when it's taken; downloads manage the slot themselves (they queue).
    */
-  function startJob(job: Job, work: () => Promise<void>, heavyJob: boolean): void {
-    if (heavyJob && heavy) {
+  function startJob(job: Job, work: () => Promise<void>, heavyJob: boolean, queue = false): void {
+    if (heavyJob && heavy && !queue) {
       jobs.delete(job.id);
       throw new HttpError(409, `busy: ${heavy.kind}${heavy.videoId ? ` on ${heavy.videoId}` : ''} is running; try again when it finishes`);
     }
@@ -236,16 +239,63 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     return out;
   }
 
-  async function getClips(videoId: string) {
+  /** The video's interest presets (its project's, or just "Default" outside a project). */
+  function presetsOf(video: VideoEntry) {
+    const s = projectSettings(projectOf(video));
+    return { presets: s.presets, active: s.activePreset };
+  }
+
+  /** Clip sets of a video for one preset id or "all" (computed and cached on first use). */
+  async function setsFor(video: VideoEntry, which: string): Promise<ClipSet[]> {
+    const { presets } = presetsOf(video);
+    const chosen = which === 'all' ? presets : presets.filter((x) => x.id === which);
+    if (!chosen.length) throw new HttpError(404, `unknown clip set "${which}"`);
+    const ctx = contextFor(video);
+    const out: ClipSet[] = [];
+    for (const p of chosen) {
+      try {
+        out.push(await clipSet(ctx, p));
+      } catch (err) {
+        throw new HttpError(409, `clip set "${p.name}": ${(err as Error).message}`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Clips of a video for review. Without `set`: the review list (clips.json). With a preset id:
+   * that preset's clip set; with "all": every set plus the review list. A clip already in the review
+   * list shows its review state and render; the others are unrendered candidates (`inReview: false`)
+   * that join the review list the first time they're edited or approved. `sets` names the presets
+   * that found each clip.
+   */
+  async function getClips(videoId: string, set?: string) {
     const video = await findVideo(videoId);
     const dir = dirOf(videoId);
     if (!fs.existsSync(path.join(dir, 'clips.json'))) {
       return { video: { videoId, filename: video.filename, durationS: video.durationS }, clips: [], timeline: [], busy: busyReason(videoId) };
     }
     const doc = readClipsDoc(dir);
+    const inReview = new Set(doc.clips.map((c) => c.id));
+    const foundBy = new Map<string, string[]>();
+    let list = doc.clips;
+    let setTimeline: number[] | null = null;
+    if (set) {
+      const sets = await setsFor(video, set);
+      const byId = new Map<string, Clip>();
+      for (const s of sets) {
+        for (const c of s.clips) {
+          foundBy.set(c.id, [...(foundBy.get(c.id) ?? []), s.name]);
+          if (!byId.has(c.id)) byId.set(c.id, doc.clips.find((d) => d.id === c.id) ?? { ...c, status: 'pending' });
+        }
+      }
+      if (set === 'all') for (const c of doc.clips) if (!byId.has(c.id)) byId.set(c.id, c);
+      list = [...byId.values()].sort((a, b) => b.score - a.score);
+      if (sets.length === 1) setTimeline = sets[0]!.fused;
+    }
     const ctx = contextFor(video);
     const fusedFile = path.join(dir, 'fused.f32');
-    const timeline = fs.existsSync(fusedFile) ? downsampleMax(readFloat32(fusedFile), 1500) : [];
+    const timeline = setTimeline ? downsampleMax(Float32Array.from(setTimeline), 1500) : fs.existsSync(fusedFile) ? downsampleMax(readFloat32(fusedFile), 1500) : [];
     const tracks = loadTracks();
     const published = publishedByClip(dir);
     // Downloads are named like the export will name them: "<n>- <title variation>.mp4".
@@ -255,7 +305,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     const numberOf = await exportNumbering(video, projectName);
     const downloadName = (c: { id: string; title: string }) =>
       `${titleFileName(exportBaseName(rules, { n: numberOf(c.id), title: c.title, project: projectName, video: video.stem }), 120)}.mp4`;
-    const clips = doc.clips.map((c) => {
+    const clips = list.map((c) => {
       const mix = clipMusic(ctx, c, tracks);
       const music = mix ? path.basename(mix.file) : null;
       const metaFile = path.join(dir, 'clips', `${c.id}.meta.json`);
@@ -330,6 +380,10 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
         stale,
         /** Successful YouTube / TikTok uploads of this clip. */
         published: published.get(c.id) ?? [],
+        /** In the review list (clips.json); false = a candidate from a clip set, not rendered yet. */
+        inReview: inReview.has(c.id),
+        /** Presets whose clip set contains this clip (only when listing by set). */
+        sets: foundBy.get(c.id) ?? [],
       };
     });
     return {
@@ -352,11 +406,19 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
   async function patchClip(videoId: string, clipId: string, body: Record<string, unknown>) {
     const video = await findVideo(videoId);
     const dir = dirOf(videoId);
-    const busy = busyReason(videoId);
+    const busy = editBlocker(videoId);
     if (busy) throw new HttpError(409, `video is busy: ${busy}`);
     const doc = readClipsDoc(dir);
-    const clip = doc.clips.find((c) => c.id === clipId);
-    if (!clip) throw new HttpError(404, `unknown clip ${clipId}`);
+    let clip = doc.clips.find((c) => c.id === clipId);
+    // A candidate from a clip set joins the review list the first time it's edited or approved.
+    let adopted: string | null = null;
+    if (!clip) {
+      const found = findInSets(videoId, clipId);
+      if (!found) throw new HttpError(404, `unknown clip ${clipId}`);
+      clip = { ...found.clip, status: 'pending' };
+      doc.clips.push(clip);
+      adopted = found.set;
+    }
     const before: Clip = { ...clip };
 
     const num = (k: string) => {
@@ -449,7 +511,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     for (const k of ['start', 'end', 'title', 'status', 'reframe', 'captions', 'music', 'framing', 'broll', 'brollDensity', 'brollHook', 'musicLevel'] as const) {
       if (JSON.stringify(before[k] ?? null) !== JSON.stringify(clip[k] ?? null)) changes[k] = [before[k] ?? null, clip[k] ?? null];
     }
-    if (!Object.keys(changes).length) return clip;
+    if (!Object.keys(changes).length && !adopted) return clip;
 
     writeClipsDoc(dir, doc);
     const action = changes.status
@@ -470,9 +532,39 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
       original: { start: before.start, end: before.end },
       profile: doc.profile,
       configHash: doc.configHash,
+      ...(adopted ? { fromSet: adopted } : {}),
     });
-    return clip;
+    // Render on approve: a clip approved without a render (e.g. from a clip set) renders now, queued
+    // behind any running job.
+    let renderJob: Job | null = null;
+    if (changes.status && clip.status === 'approved' && !fs.existsSync(path.join(dir, 'clips', `${clipId}.mp4`))) {
+      renderJob = await renderOneClip(videoId, clipId, true);
+    }
+    return { ...clip, ...(renderJob ? { renderJob: renderJob.id } : {}) };
   }
+
+  /** A clip from one of the video's cached clip sets (the preset name that found it). */
+  function findInSets(videoId: string, clipId: string): { clip: Clip; set: string } | null {
+    const dir = path.join(dirOf(videoId), 'sets');
+    if (!fs.existsSync(dir)) return null;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+      const s = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as ClipSet;
+      const clip = s.clips.find((c) => c.id === clipId);
+      if (clip) return { clip, set: s.name };
+    }
+    return null;
+  }
+
+  /**
+   * Jobs that rewrite clips.json (processing, downloads) block edits; renders and uploads don't,
+   * so you can keep approving clips while earlier approvals render.
+   */
+  const editBlocker = (videoId: string): string | null => {
+    const j = [...jobs.values()].find((x) => x.videoId === videoId && active(x) && x.kind !== 'render' && x.kind !== 'publish');
+    if (j) return `${j.kind} job ${j.state}`;
+    const lock = readLock(dirOf(videoId));
+    return lock && !lock.kind.startsWith('render') ? `${lock.kind} (pid ${lock.pid})` : null;
+  };
 
   async function processVideo(videoId: string) {
     const video = await findVideo(videoId);
@@ -498,13 +590,21 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     return job;
   }
 
-  async function renderOneClip(videoId: string, clipId: string) {
+  /** Re-render one clip. `queue`: wait for the heavy slot and for other renders instead of refusing (render on approve). */
+  async function renderOneClip(videoId: string, clipId: string, queue = false) {
     const video = await findVideo(videoId);
-    const busy = busyReason(videoId);
+    const busy = queue ? editBlocker(videoId) : busyReason(videoId);
     if (busy) throw new HttpError(409, `video is busy: ${busy}`);
     const dir = dirOf(videoId);
-    const before = readClipsDoc(dir).clips.find((c) => c.id === clipId);
-    if (!before) throw new HttpError(404, `unknown clip ${clipId}`);
+    const doc = readClipsDoc(dir);
+    let before = doc.clips.find((c) => c.id === clipId);
+    if (!before) {
+      // Rendering a clip-set candidate adds it to the review list first.
+      const found = findInSets(videoId, clipId);
+      if (!found) throw new HttpError(404, `unknown clip ${clipId}`);
+      before = { ...found.clip, status: 'pending' };
+      writeClipsDoc(dir, { ...doc, clips: [...doc.clips, before] });
+    }
     const job = newJob({ videoId, kind: 'render', clipId, stage: 'render' });
     startJob(
       job,
@@ -520,6 +620,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
         appendJsonl(path.join(dir, 'feedback.jsonl'), { videoId, clipId, action: 'rerender', clip: { start: before.start, end: before.end, reframe: before.reframe ?? null, captions: before.captions ?? null } });
       },
       true,
+      queue,
     );
     return job;
   }
@@ -849,7 +950,11 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
       }
 
       if (req.method === 'GET' && p === '/api/videos') return sendJson(res, 200, await listVideos());
-      if (req.method === 'GET' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/clips$/))) return sendJson(res, 200, await getClips(r[1]!));
+      if (req.method === 'GET' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/clips$/))) return sendJson(res, 200, await getClips(r[1]!, url.searchParams.get('set') || undefined));
+      if (req.method === 'GET' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/sets$/))) {
+        const { presets, active } = presetsOf(await findVideo(r[1]!));
+        return sendJson(res, 200, { active, sets: presets.map((p) => ({ id: p.id, name: p.name })) });
+      }
       if (req.method === 'POST' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/process$/))) return sendJson(res, 202, await processVideo(r[1]!));
       if (req.method === 'GET' && p === '/api/jobs') {
         // Newest first; the UI uses this to resume progress after a page refresh.
@@ -911,7 +1016,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
       if (req.method === 'GET' && (r = m(/^\/api\/projects\/([a-z0-9-]+)\/settings$/))) {
         const project = loadProjects(opts.projectsFile).find((x) => x.id === r![1]);
         if (!project) throw new HttpError(404, `unknown project ${r[1]}`);
-        return sendJson(res, 200, { project: { id: project.id, name: project.name }, settings: projectSettings(project), defaults: DEFAULT_PROJECT_SETTINGS, musicLevelRangeDb: MUSIC_LEVEL_RANGE_DB });
+        return sendJson(res, 200, { project: { id: project.id, name: project.name }, settings: projectSettings(project), defaults: DEFAULT_PROJECT_SETTINGS, musicLevelRangeDb: MUSIC_LEVEL_RANGE_DB, topics: Object.fromEntries(Object.entries(BUILTIN_TOPICS).map(([k, t]) => [k, { label: t.label, hint: t.hint, keywords: t.keywords.length }])) });
       }
       if (req.method === 'PUT' && (r = m(/^\/api\/projects\/([a-z0-9-]+)\/settings$/))) {
         try {

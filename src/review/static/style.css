@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --bg: #f6f6f3;
   --panel: #ffffff;
@@ -322,3 +323,20 @@ kbd { font: 11px ui-monospace, monospace; padding: 0 4px; border: 1px solid var(
 .range-zoom { display: inline-flex; gap: 4px; margin-left: auto; margin-right: 10px; }
 .range-zoom .btn.sm { padding: 2px 9px; min-width: 30px; }
 .broll-opt select { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.interest-list { display: grid; gap: 6px; margin: 4px 0 8px; }
+.interest-row { display: grid; grid-template-columns: 130px 1fr 28px 1.4fr 24px; gap: 8px; align-items: center; font-size: 12.5px; }
+.interest-row .name { font-weight: 600; overflow-wrap: anywhere; }
+.interest-row .name small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+.interest-row input[type=text] { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; min-width: 0; }
+.interest-row output { text-align: right; font-variant-numeric: tabular-nums; }
+.interest-row .del { border: 0; background: none; color: var(--muted); cursor: pointer; }
+.interest-row.off .name, .interest-row.off output { opacity: .5; }
+@media (max-width: 640px) { .interest-row { grid-template-columns: 1fr 28px; } .interest-row input[type=range], .interest-row input[type=text] { grid-column: 1 / -1; } }
+.clip-set { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; font-size: 12px; color: var(--muted); }
+.clip-set select { flex: 1; min-width: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.status.cand { background: var(--sel); color: var(--muted); }
+.chip.set { border-style: dashed; }
+.preset-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12.5px; }
+.preset-bar select, .preset-bar input[type=text] { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
+.preset-bar input[type=text] { flex: 1; min-width: 120px; }
+.preset-bar label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
