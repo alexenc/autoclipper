@@ -248,6 +248,13 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     const timeline = fs.existsSync(fusedFile) ? downsampleMax(readFloat32(fusedFile), 1500) : [];
     const tracks = loadTracks();
     const published = publishedByClip(dir);
+    // Downloads are named like the export will name them: "<n>- <title variation>.mp4".
+    const project = projectOf(video);
+    const projectName = project?.name ?? video.project ?? null;
+    const rules = projectSettings(project);
+    const numberOf = await exportNumbering(video, projectName);
+    const downloadName = (c: { id: string; title: string }) =>
+      `${titleFileName(exportBaseName(rules, { n: numberOf(c.id), title: c.title, project: projectName, video: video.stem }), 120)}.mp4`;
     const clips = doc.clips.map((c) => {
       const mix = clipMusic(ctx, c, tracks);
       const music = mix ? path.basename(mix.file) : null;
@@ -317,7 +324,7 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
           ? {
               mp4: `/media/${videoId}/clips/${c.id}.mp4?v=${mtime}`,
               jpg: `/media/${videoId}/clips/${c.id}.jpg?v=${mtime}`,
-              download: `/media/${videoId}/clips/${c.id}.mp4?download=${encodeURIComponent(`${titleFileName(c.title)}.mp4`)}`,
+              download: `/media/${videoId}/clips/${c.id}.mp4?download=${encodeURIComponent(downloadName(c))}`,
             }
           : null,
         stale,
@@ -723,23 +730,29 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
    * videos in list order, each video's approved clips best score first.
    */
   async function exportNumber(video: VideoEntry, projectName: string | null, clipId: string): Promise<number> {
+    return (await exportNumbering(video, projectName))(clipId);
+  }
+
+  /** exportNumber for many clips of one video: reads the manifest and the project's clips once. */
+  async function exportNumbering(video: VideoEntry, projectName: string | null): Promise<(clipId: string) => number> {
     const f = path.join(exportsDir, projectFolderName(projectName), 'approved', 'manifest.json');
     const rows = fs.existsSync(f) ? ((JSON.parse(fs.readFileSync(f, 'utf8')) as { clips?: Array<{ videoId?: string; clipId?: string; n?: number }> }).clips ?? []) : [];
-    const row = rows.find((r) => r.videoId === video.videoId && r.clipId === clipId);
-    if (row?.n) return row.n;
-    const exported = new Set(rows.map((r) => `${r.videoId}/${r.clipId}`));
+    const exported = new Map(rows.map((r) => [`${r.videoId}/${r.clipId}`, r.n ?? 0]));
     const videos = video.project ? (await catalog()).filter((v) => v.project === video.project) : [video];
-    let n = rows.length;
-    for (const v of videos) {
-      if (!fs.existsSync(path.join(dirOf(v.videoId), 'clips.json'))) continue;
-      const queue = readClipsDoc(dirOf(v.videoId))
-        .clips.filter((c) => (c.status === 'approved' || (v.videoId === video.videoId && c.id === clipId)) && !exported.has(`${v.videoId}/${c.id}`))
-        .sort((a, b) => b.score - a.score);
-      const i = v.videoId === video.videoId ? queue.findIndex((c) => c.id === clipId) : -1;
-      if (i >= 0) return n + 1 + i;
-      n += queue.length;
-    }
-    return n + 1;
+    const clipsOf = new Map(videos.filter((v) => fs.existsSync(path.join(dirOf(v.videoId), 'clips.json'))).map((v) => [v.videoId, readClipsDoc(dirOf(v.videoId)).clips]));
+    const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
+    const pending = (v: VideoEntry) => (clipsOf.get(v.videoId) ?? []).filter((c) => !exported.has(`${v.videoId}/${c.id}`));
+    const approvedQueue = videos.flatMap((v) => pending(v).filter((c) => c.status === 'approved').sort(byScore).map((c) => `${v.videoId}/${c.id}`));
+    // Clips that aren't approved come after every approved one, so they never share a number with them.
+    const others = videos.flatMap((v) => pending(v).filter((c) => c.status !== 'approved').sort(byScore).map((c) => `${v.videoId}/${c.id}`));
+    return (clipId) => {
+      const key = `${video.videoId}/${clipId}`;
+      const done = exported.get(key);
+      if (done) return done;
+      const i = approvedQueue.indexOf(key);
+      if (i >= 0) return rows.length + 1 + i;
+      return rows.length + approvedQueue.length + 1 + Math.max(0, others.indexOf(key));
+    };
   }
 
   /**

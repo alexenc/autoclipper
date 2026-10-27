@@ -419,7 +419,7 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     const clips = await call('GET', `/api/videos/${videoId}/clips`);
     const one = await fetch(base + clips.body.clips[0].media.download);
     expect(one.status).toBe(200);
-    expect(one.headers.get('content-disposition')).toContain('attachment; filename="Beep!.mp4"');
+    expect(one.headers.get('content-disposition')).toContain('attachment; filename="1- Beep!.mp4"');
     await one.arrayBuffer(); // consume the body so the connection is released
   });
 
