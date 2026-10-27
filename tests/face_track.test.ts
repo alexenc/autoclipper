@@ -8,6 +8,8 @@ import {
   buildCropPath,
   cropGraph,
   DEFAULT_FACE_TRACK,
+  detectCuts,
+  dropBelowFaces,
   linearExpr,
   speakerTurns,
   type FrameFaces,
@@ -247,5 +249,36 @@ describe('hands', () => {
   it('lips still win over someone else\'s gestures', () => {
     const turns = speakerTurns(scene(1, 0), [], 6, cfg);
     expect(turns[0]).toMatchObject({ track: 0, cx: 0.25 });
+  });
+});
+
+describe('shots and false faces (clip "Es una herramienta…": close-up, wide shot, close-up)', () => {
+  it('finds cuts that stand out from the clip, even below the old fixed threshold', () => {
+    const diffs = Array.from({ length: 420 }, (_, i) => 0.8 + (i % 7) * 0.1);
+    diffs[39] = 33.2; // 4.0 s
+    diffs[174] = 32.7; // 17.5 s
+    diffs[175] = 3.7; // motion right after the cut is not a second cut
+    expect(detectCuts(diffs)).toEqual([40, 175]);
+    expect(detectCuts(Array.from({ length: 100 }, () => 9))).toEqual([]); // busy footage: nothing stands out
+  });
+
+  it('drops "faces" below a bigger face\'s chin (hands), keeps people side by side', () => {
+    const man = { x1: 0.57, y1: 0.14, x2: 0.68, y2: 0.44, score: 1 };
+    const hand = { x1: 0.32, y1: 0.73, x2: 0.38, y2: 0.81, score: 0.73 };
+    const woman = { x1: 0.13, y1: 0.42, x2: 0.19, y2: 0.59, score: 0.8 };
+    expect(dropBelowFaces([man, hand])).toEqual([man]);
+    expect(dropBelowFaces([{ ...man, x1: 0.81, x2: 0.88, y1: 0.36, y2: 0.51 }, woman])).toHaveLength(2);
+  });
+
+  it('a cut moves the crop to the face of the new shot right away', () => {
+    const cfg = { ...DEFAULT_FACE_TRACK, fps: FPS, min_turn_s: 2.5 };
+    // Wide shot: the speaker on the right (x=0.84). Cut at 17.5 s to a close-up of him at x=0.63.
+    const frames: FrameFaces[] = Array.from({ length: 25 * FPS }, (_, i) => {
+      const t = i / FPS;
+      const close = t >= 17.5;
+      return { t, shotStart: i === 0 || i === 175, faces: [{ face: face(close ? 0.63 : 0.84, close ? 0.11 : 0.07), track: close ? 2 : 1, lip: 3 }] };
+    });
+    const turns = speakerTurns(frames, [9, 21], 25, cfg);
+    expect(turns.map((t) => [t.start, t.cx])).toEqual([[0, 0.84], [17.5, 0.63]]);
   });
 });

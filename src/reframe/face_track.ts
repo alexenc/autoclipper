@@ -58,6 +58,32 @@ export function faceTrackConfig(raw: unknown): FaceTrackConfig {
   };
 }
 
+/**
+ * Camera cuts from whole-frame differences: a frame is a cut when its change is a local peak and
+ * stands far above the clip's typical change (ratio x median), with an absolute floor. Adapts to
+ * each clip, so a cut between two similar-looking shots isn't missed by a fixed threshold.
+ */
+export function detectCuts(diffs: number[], minDiff = 12, ratio = 8): number[] {
+  const sorted = [...diffs].sort((a, b) => a - b);
+  const median = sorted.length ? sorted[sorted.length >> 1]! : 0;
+  const limit = Math.max(minDiff, ratio * median);
+  const out: number[] = [];
+  diffs.forEach((d, i) => {
+    if (d < limit) return;
+    for (let k = Math.max(0, i - 2); k <= Math.min(diffs.length - 1, i + 2); k++) if (diffs[k]! > d) return;
+    out.push(i + 1); // diffs[i] compares frame i and i+1: the new shot starts at i+1
+  });
+  return out;
+}
+
+/**
+ * Drop detections that sit entirely below the chin of a clearly bigger face: in a seated
+ * conversation those are hands or objects, not people.
+ */
+export function dropBelowFaces(faces: Face[]): Face[] {
+  return faces.filter((f) => !faces.some((big) => big !== f && big.x2 - big.x1 >= 1.3 * (f.x2 - f.x1) && f.y1 > big.y2));
+}
+
 /** One analysed frame: faces with track ids, lip activity and hand (gesture) activity. */
 export interface FrameFaces {
   t: number;
@@ -308,13 +334,14 @@ export const faceTrack: Reframer = {
     const mw = even((mh * ctx.video.width) / ctx.video.height);
     const gray = await extractGrayFrames(ffmpeg, ctx.proxyPath, clip.start, len, ft.fps, mw, mh);
     const detections: Face[][] = [];
-    for (const f of det) detections.push(await detectFaces(f, ft.threshold));
+    for (const f of det) detections.push(dropBelowFaces(await detectFaces(f, ft.threshold)));
 
-    // Camera cuts: scene_cuts events if available, else a big whole-frame change.
-    const cuts = loadSignal(ctx.workDir, 'scene_cuts')?.timeline.events.map((e) => e.t - clip.start).filter((t) => t > 0 && t < len);
-    const shotStarts = new Set<number>();
-    if (cuts?.length) for (const c of cuts) shotStarts.add(Math.round(c * ft.fps));
-    else for (let i = 1; i < det.length; i++) if (frameDiff(det[i - 1]!, det[i]!) > 35) shotStarts.add(i);
+    // Camera cuts: scene_cuts events plus this clip's own whole-frame change peaks (either one can
+    // miss a cut; a missed cut leaves the crop where the last shot's speaker was).
+    const cuts = loadSignal(ctx.workDir, 'scene_cuts')?.timeline.events.map((e) => e.t - clip.start).filter((t) => t > 0 && t < len) ?? [];
+    const shotStarts = new Set<number>(cuts.map((c) => Math.round(c * ft.fps)));
+    const diffs = det.slice(1).map((f, i) => frameDiff(det[i]!, f));
+    for (const i of detectCuts(diffs)) if (![-1, 0, 1].some((k) => shotStarts.has(i + k))) shotStarts.add(i);
 
     const hasPair = (i: number, linked: boolean) => linked && i > 0 && Boolean(gray[i] && gray[i - 1]);
     const frames = linkTracks(
