@@ -32,6 +32,10 @@ export interface StockClip {
    * outside the crop) score low; cutaways only use stretches where every sample is >= MIN_DETAIL.
    */
   detail?: number[];
+  /** Found by a per-clip search and waiting for review: kept out of B-roll until approved. */
+  pending?: true;
+  /** Spoken words this clip was searched for (normalized): each becomes a B-roll trigger of its own. */
+  terms?: string[];
 }
 
 export const DETAIL_STEP_S = 0.5;
@@ -49,7 +53,7 @@ export async function measureDetail(ffmpeg: string, file: string): Promise<numbe
 /** Measure detail for library clips that don't have it yet (or all, with force). */
 export async function analyzeStock(opts: { ffmpeg: string; dir?: string; force?: boolean; log?: (m: string) => void }): Promise<StockClip[]> {
   const dir = opts.dir ?? STOCK_DIR;
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const done: StockClip[] = [];
   for (const c of library) {
     if (c.detail?.length && !opts.force) continue;
@@ -58,7 +62,7 @@ export async function analyzeStock(opts: { ffmpeg: string; dir?: string; force?:
     opts.log?.(`  ${c.id.padEnd(16)} ${c.detail.length} samples${blank ? `, ${blank} near-blank (${Math.round((100 * blank) / Math.max(1, c.detail.length))}%)` : ''}`);
     done.push(c);
   }
-  if (done.length) saveStock(library, dir);
+  if (done.length) saveLibrary(library, dir);
   return done;
 }
 
@@ -92,10 +96,10 @@ export function loadBlocked(dir = STOCK_DIR): Set<string> {
 
 /** Remove clips from the library and disk, and block them from future fetches (with the reason). */
 export function removeStock(ids: string[], reason: string, dir = STOCK_DIR): StockClip[] {
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const removed = library.filter((c) => ids.includes(c.id));
   for (const c of removed) fs.rmSync(path.join(dir, c.file), { force: true });
-  saveStock(library.filter((c) => !ids.includes(c.id)), dir);
+  saveLibrary(library.filter((c) => !ids.includes(c.id)), dir);
   const f = blockedFile(dir);
   const blocked = fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as Array<{ id: string; reason: string; at: string }>) : [];
   for (const c of removed) if (!blocked.some((b) => b.id === c.id)) blocked.push({ id: c.id, reason, at: new Date().toISOString() });
@@ -103,14 +107,20 @@ export function removeStock(ids: string[], reason: string, dir = STOCK_DIR): Sto
   return removed;
 }
 
+/** The stock B-roll can use: library clips on disk, minus searched ones still waiting for review. */
 export function loadStock(dir = STOCK_DIR): StockClip[] {
+  return loadLibrary(dir).filter((c) => !c.pending);
+}
+
+/** Every library clip on disk, pending ones included (for review and for read-modify-save). */
+export function loadLibrary(dir = STOCK_DIR): StockClip[] {
   const f = path.join(dir, 'library.json');
   if (!fs.existsSync(f)) return [];
   const list = JSON.parse(fs.readFileSync(f, 'utf8')) as StockClip[];
   return list.filter((c) => fs.existsSync(path.join(dir, c.file)));
 }
 
-function saveStock(list: StockClip[], dir = STOCK_DIR): void {
+export function saveLibrary(list: StockClip[], dir = STOCK_DIR): void {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'library.json'), JSON.stringify(list, null, 2));
 }
@@ -148,7 +158,7 @@ export async function importStock(opts: { ffprobe: string; dir?: string; log?: (
   const dir = opts.dir ?? STOCK_DIR;
   const log = opts.log ?? (() => {});
   if (!fs.existsSync(dir)) return [];
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const known = new Set(library.map((c) => c.file));
   const added: StockClip[] = [];
   for (const topic of fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
@@ -195,7 +205,7 @@ export async function importStock(opts: { ffprobe: string; dir?: string; log?: (
       log(`  ✓ ${topic}: ${name} · ${s.width}x${s.height} ${clip.durationS}s · ${clip.license}`);
     }
   }
-  if (added.length) saveStock(library, dir);
+  if (added.length) saveLibrary(library, dir);
   return added;
 }
 
@@ -259,7 +269,7 @@ export async function tagPixabay(opts: { apiKey: string; dir?: string; log?: (ms
   const dir = opts.dir ?? STOCK_DIR;
   const log = opts.log ?? (() => {});
   const get: FetchLike = opts.fetchImpl ?? ((u) => fetch(u));
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const updated: StockClip[] = [];
   for (const clip of library) {
     if (clip.source !== 'pixabay' || (clip.tags?.length && !opts.force)) continue;
@@ -274,7 +284,7 @@ export async function tagPixabay(opts: { apiKey: string; dir?: string; log?: (ms
     updated.push(clip);
     log(`  ✓ ${clip.id}: ${clip.tags.join(', ')}`);
   }
-  if (updated.length) saveStock(library, dir);
+  if (updated.length) saveLibrary(library, dir);
   return updated;
 }
 
@@ -293,6 +303,10 @@ export async function fetchPixabay(opts: {
   log?: (msg: string) => void;
   /** Injected in tests. */
   fetchImpl?: FetchLike;
+  /** Search language (Pixabay "lang", e.g. "es"); default English. */
+  lang?: string;
+  /** Fields for every clip added (per-clip search: pending, terms, extra tags). */
+  extra?: Partial<StockClip>;
 }): Promise<StockClip[]> {
   const dir = opts.dir ?? STOCK_DIR;
   const log = opts.log ?? (() => {});
@@ -301,13 +315,13 @@ export async function fetchPixabay(opts: {
   // 24 h search cache (keyed by query; the key itself is never written to disk).
   const hits = await pixabayHits({
     apiKey: opts.apiKey,
-    params: { q: opts.query.slice(0, 100), video_type: 'film', safesearch: 'true', per_page: '50' },
-    cacheKey: opts.query,
+    params: { q: opts.query.slice(0, 100), video_type: 'film', safesearch: 'true', per_page: '50', ...(opts.lang ? { lang: opts.lang } : {}) },
+    cacheKey: opts.lang ? `${opts.lang}:${opts.query}` : opts.query,
     dir,
     get,
   });
 
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const have = new Set([...library.map((c) => c.id), ...loadBlocked(dir)]);
   const added: StockClip[] = [];
   for (const h of hits) {
@@ -349,11 +363,12 @@ export async function fetchPixabay(opts: {
       bytes: buf.length,
       sha256: crypto.createHash('sha256').update(buf).digest('hex'),
       downloadedAt: new Date().toISOString(),
-      tags: splitTags(h.tags),
+      ...opts.extra,
+      tags: [...new Set([...splitTags(h.tags), ...(opts.extra?.tags ?? [])])],
     };
     added.push(clip);
     library.push(clip);
-    saveStock(library, dir);
+    saveLibrary(library, dir);
     log(`  ✓ ${opts.topic}: ${id} ${clip.width}x${clip.height} ${clip.durationS}s by ${clip.author} (${clip.sourceUrl})`);
   }
   return added;
@@ -398,6 +413,7 @@ export async function fetchPexels(opts: {
   ffprobe: string;
   dir?: string;
   log?: (msg: string) => void;
+  extra?: Partial<StockClip>;
 }): Promise<StockClip[]> {
   const dir = opts.dir ?? STOCK_DIR;
   const log = opts.log ?? (() => {});
@@ -408,7 +424,7 @@ export async function fetchPexels(opts: {
   if (!res.ok) throw new Error(`Pexels search failed: ${res.status} ${res.statusText}`);
   const body = (await res.json()) as { videos: PexelsVideo[] };
 
-  const library = loadStock(dir);
+  const library = loadLibrary(dir);
   const have = new Set([...library.map((c) => c.id), ...loadBlocked(dir)]);
   const added: StockClip[] = [];
   for (const v of body.videos) {
@@ -446,10 +462,11 @@ export async function fetchPexels(opts: {
       bytes: buf.length,
       sha256: crypto.createHash('sha256').update(buf).digest('hex'),
       downloadedAt: new Date().toISOString(),
+      ...opts.extra,
     };
     added.push(clip);
     library.push(clip);
-    saveStock(library, dir);
+    saveLibrary(library, dir);
     log(`  ✓ ${opts.topic}: ${id} ${clip.width}x${clip.height} ${clip.durationS}s by ${clip.author}`);
   }
   return added;

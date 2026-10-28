@@ -415,7 +415,7 @@ function renderJob(job) {
   box.hidden = false;
   box.classList.toggle('error', job.state === 'error');
   const what =
-    job.kind === 'render' ? `Re-rendering ${job.clipId}` : job.kind === 'download' ? 'Adding video' : job.kind === 'publish' ? `Uploading ${job.clipId}` : 'Processing';
+    job.kind === 'render' ? `Re-rendering ${job.clipId}` : job.kind === 'download' ? 'Adding video' : job.kind === 'publish' ? `Uploading ${job.clipId}` : job.kind === 'stock' ? 'Stock search' : 'Processing';
   let text;
   if (job.state === 'running') {
     const pct = job.fraction != null ? ` ${Math.round(job.fraction * 100)}%` : '';
@@ -441,7 +441,8 @@ function pollJob() {
         if (job && job.state === 'error') toast(job.error, true);
         await loadVideos();
         await loadClips({ keepSelection: true, reloadPlayer: true });
-        if (job && job.state === 'done') toast(job.kind === 'render' ? 'Clip re-rendered' : job.kind === 'publish' ? 'Upload finished' : 'Processing finished');
+        if (job && job.kind === 'stock') await refreshPendingStock(job);
+        else if (job && job.state === 'done') toast(job.kind === 'render' ? 'Clip re-rendered' : job.kind === 'publish' ? 'Upload finished' : 'Processing finished');
       }
     } catch (e) {
       clearInterval(state.pollTimer);
@@ -668,6 +669,7 @@ function renderControls() {
           ? `Re-render to add cutaways (${stock.clips} stock clips: ${stock.topics.join(', ')}).`
           : 'No verbs or nouns in this clip matched the stock library.'
       : `${stock.clips} stock clips available (${stock.topics.join(', ')}).`;
+  resetStockSearch(c);
   const choices = state.data.musicChoices || [];
   $('music').innerHTML = choices
     .map((m) => {
@@ -1798,6 +1800,117 @@ $('backToClip').addEventListener('click', () => showClip());
 $('previewBounds').addEventListener('click', () => {
   const c = selectedClip();
   if (c) playSource(c.start, c.end);
+});
+
+// ------------------------------------------------------------ per-clip stock search (grows the library)
+
+state.stockFor = null;
+/** A new clip closes the term picker; the review strip (all pending stock) stays. */
+function resetStockSearch(c) {
+  if (state.stockFor === c.id) return;
+  state.stockFor = c.id;
+  $('stockTerms').hidden = true;
+  refreshPendingStock();
+}
+function termChip(t, checked) {
+  const label = document.createElement('label');
+  label.title = t.from === 'custom' ? 'your word' : `${t.from}${t.count > 1 ? ` · said ${t.count}×` : ''} · searched as "${t.query}" (${t.lang})`;
+  label.innerHTML = `<input type="checkbox" ${checked ? 'checked' : ''}> ${esc(t.word)}${t.have ? ` <small>${t.have} in library</small>` : ''}`;
+  label.querySelector('input').dataset.term = JSON.stringify({ word: t.word, query: t.query, lang: t.lang });
+  return label;
+}
+$('stockFind').addEventListener('click', async () => {
+  const c = selectedClip();
+  if (!c) return;
+  if (!$('stockTerms').hidden) {
+    $('stockTerms').hidden = true;
+    return;
+  }
+  try {
+    const { terms, keys } = await api('GET', `/api/videos/${state.videoId}/clips/${c.id}/stock-terms`);
+    if (!keys.pixabay && !keys.pexels) return toast('Add PIXABAY_API_KEY (or PEXELS_API_KEY) to .env to search stock', true);
+    // Pre-pick the top 3 words that have no footage yet.
+    let picked = 0;
+    $('stockTermList').replaceChildren(...terms.slice(0, 16).map((t) => termChip(t, !t.have && picked++ < 3)));
+    if (!terms.length) $('stockTermList').textContent = 'No places or topic words found in this clip: add your own word below.';
+    $('stockTerms').hidden = false;
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
+$('stockTermAdd').addEventListener('click', () => {
+  const word = $('stockTermCustom').value.trim().toLowerCase();
+  if (!word) return;
+  if ($('stockTermList').querySelector('input') === null) $('stockTermList').textContent = '';
+  $('stockTermList').append(termChip({ word, query: word, lang: 'es', from: 'custom', count: 1, have: 0 }, true));
+  $('stockTermCustom').value = '';
+});
+$('stockTermCustom').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('stockTermAdd').click();
+  }
+});
+$('stockGo').addEventListener('click', async () => {
+  const c = selectedClip();
+  const terms = [...$('stockTermList').querySelectorAll('input:checked')].map((i) => JSON.parse(i.dataset.term));
+  if (!c || !terms.length) return toast('Pick at least one word', true);
+  if (terms.length > 8) return toast('At most 8 words per search', true);
+  try {
+    const job = await api('POST', `/api/videos/${state.videoId}/clips/${c.id}/stock-search`, { terms });
+    $('stockTerms').hidden = true;
+    renderJob(job);
+    pollJob();
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
+
+/** The strip of searched clips waiting for review (all clips, newest first). */
+async function refreshPendingStock(job) {
+  if (job && job.state === 'done') {
+    const res = job.result || [];
+    const added = res.reduce((s, r) => s + r.added.length, 0);
+    const blank = res.reduce((s, r) => s + r.blank.length, 0);
+    const errors = res.filter((r) => r.error).map((r) => `${r.word}: ${r.error}`);
+    toast(`${added} stock clip${added === 1 ? '' : 's'} to review${blank ? ` · ${blank} blank one${blank === 1 ? '' : 's'} dropped` : ''}${errors.length ? ` · ${errors.join('; ')}` : ''}`, Boolean(errors.length && !added));
+  }
+  let list = [];
+  try {
+    list = await api('GET', '/api/stock/pending');
+  } catch {
+    /* keep the strip as it is */
+  }
+  const box = $('stockPending');
+  box.hidden = !list.length;
+  if (!list.length) return box.replaceChildren();
+  box.innerHTML = `<div class="head">Found stock to review (${list.length}) · approved clips cut away when their word is said</div>
+    <div class="pending-grid">${list
+      .map(
+        (s) => `<div class="pending-card" data-id="${esc(s.id)}">
+          <video src="${s.url}#t=1" muted loop playsinline preload="metadata"></video>
+          <span class="why">"${esc(s.terms.join(', '))}" · <a href="${esc(s.sourceUrl)}" target="_blank" rel="noopener">${esc(s.source)}</a></span>
+          <span class="acts"><button type="button" class="btn sm" data-verdict="approve" title="Add to the library">✓</button><button type="button" class="btn sm danger" data-verdict="reject" title="Delete and never fetch again">✕</button></span>
+        </div>`,
+      )
+      .join('')}</div>`;
+  for (const v of box.querySelectorAll('video')) {
+    v.addEventListener('mouseenter', () => v.play().catch(() => {}));
+    v.addEventListener('mouseleave', () => v.pause());
+  }
+}
+$('stockPending').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-verdict]');
+  if (!b) return;
+  const card = b.closest('.pending-card');
+  try {
+    await api('POST', '/api/stock/review', { ids: [card.dataset.id], verdict: b.dataset.verdict });
+    toast(b.dataset.verdict === 'approve' ? 'Added to the stock library · re-render a clip to use it' : 'Removed and blocked');
+    await refreshPendingStock();
+    if (b.dataset.verdict === 'approve') await loadClips({ keepSelection: true });
+  } catch (err) {
+    toast(err.message, true);
+  }
 });
 
 // ------------------------------------------------------------ playback speed (kept across clips and reloads)

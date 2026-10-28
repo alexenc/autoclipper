@@ -144,8 +144,21 @@ export function stockConcepts(clip: StockClip, concepts: BrollConfig['concepts']
  * refine the pick within it; a clip of another topic counts only through its tags (1.5).
  */
 function fit(concept: string, lex: BrollConfig['concepts'], clip: StockClip, concepts: Map<string, Set<string>>): number {
+  // A word a clip was searched for ("=paraguay") fits only the clips found for exactly that word.
+  if (concept.startsWith('=')) return clip.terms?.includes(concept.slice(1)) ? 3.5 : 0;
   return (clip.topic === lex[concept]?.topic ? 2 : 0) + (concepts.get(clip.id)!.has(concept) ? 1.5 : 0);
 }
+
+/** Searched clips' words as concepts of their own ("=paraguay": noun "paraguay"), next to broll.concepts. */
+export function withSearchedTerms(concepts: BrollConfig['concepts'], stock: StockClip[]): BrollConfig['concepts'] {
+  // Searched words first: a word that is also a concept noun ("hipoteca") triggers its own footage.
+  const out: BrollConfig['concepts'] = {};
+  for (const s of stock) for (const t of s.terms ?? []) out[`=${t}`] ??= { nouns: [t], verbs: [], topic: s.topic };
+  return { ...out, ...concepts };
+}
+
+/** Specific words someone searched footage for beat generic concepts. */
+const SEARCHED_BONUS = 1;
 
 /**
  * Pick cutaway moments for a clip from the verbs and nouns spoken in it. Each is rated by how well the
@@ -160,14 +173,16 @@ function fit(concept: string, lex: BrollConfig['concepts'], clip: StockClip, con
 export function planBroll(clip: { id: string; start: number; end: number }, words: Word[], cfg: BrollConfig, stock: StockClip[]): BrollInsert[] {
   if (!stock.length) return [];
   const len = clip.end - clip.start;
-  const concepts = new Map(stock.map((s) => [s.id, stockConcepts(s, cfg.concepts)]));
+  const lex = withSearchedTerms(cfg.concepts, stock);
+  const concepts = new Map(stock.map((s) => [s.id, stockConcepts(s, lex)]));
   const bestFit = new Map<string, number>();
-  for (const concept of Object.keys(cfg.concepts)) bestFit.set(concept, Math.max(...stock.map((s) => fit(concept, cfg.concepts, s, concepts))));
+  for (const concept of Object.keys(lex)) bestFit.set(concept, Math.max(...stock.map((s) => fit(concept, lex, s, concepts))));
 
-  const hits = findTriggers(wordsInRange(words, clip.start, clip.end), cfg.concepts, clip.start).filter((h) => bestFit.get(h.concept)! > 0);
+  const hits = findTriggers(wordsInRange(words, clip.start, clip.end), lex, clip.start).filter((h) => bestFit.get(h.concept)! > 0);
   const mentions = new Map<string, number>();
   for (const h of hits) mentions.set(h.concept, (mentions.get(h.concept) ?? 0) + 1);
-  const relevance = (h: TriggerHit) => bestFit.get(h.concept)! + 0.3 * Math.min(3, mentions.get(h.concept)! - 1) + (h.word.includes(' ') ? 0.2 : 0) + (h.kind === 'verb' ? cfg.verb_bonus : 0);
+  const relevance = (h: TriggerHit) =>
+    bestFit.get(h.concept)! + 0.3 * Math.min(3, mentions.get(h.concept)! - 1) + (h.word.includes(' ') ? 0.2 : 0) + (h.kind === 'verb' ? cfg.verb_bonus : 0) + (h.concept.startsWith('=') ? SEARCHED_BONUS : 0);
 
   const byRelevance = (list: TriggerHit[]) => [...list].sort((a, b) => relevance(b) - relevance(a) || a.t - b.t);
 
@@ -200,9 +215,9 @@ export function planBroll(clip: { id: string; start: number; end: number }, word
     const dur = win.end - win.start;
     // Only clips that fit and have a stretch with real content inside the 9:16 crop (never a blank
     // cutaway); any unused one beats repeating one already shown in this clip.
-    const pool = stock.filter((s) => fit(trigger.concept, cfg.concepts, s, concepts) > 0 && cleanStarts(s, dur).length > 0);
+    const pool = stock.filter((s) => fit(trigger.concept, lex, s, concepts) > 0 && cleanStarts(s, dur).length > 0);
     if (!pool.length) continue;
-    const rank = (s: StockClip) => fit(trigger.concept, cfg.concepts, s, concepts) - (used.has(s.id) ? 4 : 0);
+    const rank = (s: StockClip) => fit(trigger.concept, lex, s, concepts) - (used.has(s.id) ? 4 : 0);
     const top = Math.max(...pool.map(rank));
     const choices = pool.filter((s) => rank(s) === top);
     const pick = choices[hash % choices.length]!;

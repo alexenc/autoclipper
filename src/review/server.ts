@@ -32,7 +32,9 @@ import {
 import { setProgressListener } from '../progress.js';
 import { detectFaces, extractDetFrames } from '../faces.js';
 import { loadTracks } from '../music.js';
-import { loadStock } from '../stock.js';
+import { loadLibrary, loadStock, STOCK_DIR } from '../stock.js';
+import { reviewStock, searchStock, suggestTerms, type SearchResult } from '../stock_search.js';
+import { allWords, loadTranscript, wordsInRange } from '../transcript.js';
 import { PLATFORMS, Publisher, type Platform, type PublishRecord } from '../publish/index.js';
 import { applyUploadRules, exportBaseName } from '../publish/rules.js';
 import { BUILTIN_TOPICS } from '../interests.js';
@@ -60,6 +62,10 @@ export interface ReviewServerOptions {
   downloader?: typeof downloadYoutube;
   /** YouTube / TikTok uploads (tests inject one with a fake fetch and temp secrets dir). */
   publisher?: Publisher;
+  /** Per-clip stock search (tests inject a fake; default searches Pixabay/Pexels with the keys in .env). */
+  stockSearch?: typeof searchStock;
+  /** Stock library folder (tests use a temp one). */
+  stockDir?: string;
 }
 
 /** Explorer / Finder / xdg-open, detached so the server doesn't wait for it. */
@@ -73,14 +79,14 @@ export interface Job {
   id: string;
   /** The video this job works on (for downloads: set once the file is in the catalog). */
   videoId: string | null;
-  kind: 'process' | 'render' | 'download' | 'publish';
+  kind: 'process' | 'render' | 'download' | 'publish' | 'stock';
   /** Publish: one outcome per platform. */
   published?: PublishRecord[];
   /** Download: the link and target project, for display. */
   url?: string;
   project?: string | null;
   /** Download result: the new video once it is in the catalog. */
-  result?: { videoId: string; filename: string };
+  result?: { videoId: string; filename: string } | SearchResult[];
   clipId?: string;
   /** queued = waiting for the processing slot (one heavy job at a time). */
   state: 'queued' | 'running' | 'done' | 'error';
@@ -590,6 +596,83 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
     return job;
   }
 
+  // ------------------------------------------------------------ per-clip stock search
+
+  const stockDir = opts.stockDir ?? STOCK_DIR;
+  const stockSearch = opts.stockSearch ?? searchStock;
+
+  /** A clip (review list or clip set) and the words spoken in it. */
+  async function clipWords(videoId: string, clipId: string) {
+    const dir = dirOf(videoId);
+    const clip = readClipsDoc(dir).clips.find((c) => c.id === clipId) ?? findInSets(videoId, clipId)?.clip;
+    if (!clip) throw new HttpError(404, `unknown clip ${clipId}`);
+    const t = loadTranscript(dir);
+    if (!t) throw new HttpError(409, 'this video has no transcript yet: process it first');
+    return { clip, words: wordsInRange(allWords(t), clip.start, clip.end) };
+  }
+
+  /** What to search stock footage for in this clip: places/economy words, then B-roll concepts. */
+  async function stockTerms(videoId: string, clipId: string) {
+    const video = await findVideo(videoId);
+    const { words } = await clipWords(videoId, clipId);
+    const terms = suggestTerms(words, projectSettings(projectOf(video)).interests, contextFor(video).profile.broll, loadLibrary(stockDir));
+    return { terms, keys: { pixabay: Boolean(process.env.PIXABAY_API_KEY), pexels: Boolean(process.env.PEXELS_API_KEY) } };
+  }
+
+  /** Search the stock sites for the chosen terms (a light background job); results wait for review. */
+  async function startStockSearch(videoId: string, clipId: string, body: Record<string, unknown>) {
+    await clipWords(videoId, clipId);
+    if (!Array.isArray(body.terms) || !body.terms.length || body.terms.length > 8) throw new HttpError(400, 'terms must list 1-8 search terms');
+    const terms = body.terms.map((raw, i) => {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const word = String(r.word ?? '').trim();
+      const query = String(r.query ?? word).trim();
+      if (!word || word.length > 40 || query.length > 100) throw new HttpError(400, `terms[${i}]: word (max 40) and query (max 100) are required`);
+      return { word, query, lang: r.lang === 'en' ? ('en' as const) : ('es' as const) };
+    });
+    if ([...jobs.values()].some((j) => j.kind === 'stock' && active(j))) throw new HttpError(409, 'a stock search is already running');
+    const job = newJob({ videoId, kind: 'stock', clipId, stage: 'stock', label: `searching ${terms.map((t) => t.word).join(', ')}`, fraction: 0 });
+    startJob(
+      job,
+      async () => {
+        const results = await stockSearch({
+          terms,
+          pixabayKey: process.env.PIXABAY_API_KEY,
+          pexelsKey: process.env.PEXELS_API_KEY,
+          ffmpeg: opts.ffmpeg,
+          ffprobe: opts.ffprobe,
+          dir: stockDir,
+          onProgress: (f) => {
+            job.fraction = f;
+          },
+        });
+        job.result = results;
+        const added = results.reduce((s, r) => s + r.added.length, 0);
+        job.label = `${added} clip${added === 1 ? '' : 's'} to review`;
+        appendJsonl(path.join(dirOf(videoId), 'feedback.jsonl'), { videoId, clipId, action: 'stock-search', terms, results });
+      },
+      false,
+    );
+    return job;
+  }
+
+  /** Searched clips waiting for review, newest first, with a URL to preview each. */
+  function pendingStock() {
+    return loadLibrary(stockDir)
+      .filter((c) => c.pending)
+      .sort((a, b) => b.downloadedAt.localeCompare(a.downloadedAt))
+      .map((c) => ({
+        id: c.id,
+        terms: c.terms ?? [],
+        query: c.query,
+        source: c.source,
+        sourceUrl: c.sourceUrl,
+        author: c.author,
+        durationS: c.durationS,
+        url: `/stock-media/${c.file.split('/').map(encodeURIComponent).join('/')}`,
+      }));
+  }
+
   /** Re-render one clip. `queue`: wait for the heavy slot and for other renders instead of refusing (render on approve). */
   async function renderOneClip(videoId: string, clipId: string, queue = false) {
     const video = await findVideo(videoId);
@@ -956,6 +1039,23 @@ export async function startReviewServer(opts: ReviewServerOptions): Promise<{ se
         return sendJson(res, 200, { active, sets: presets.map((p) => ({ id: p.id, name: p.name })) });
       }
       if (req.method === 'POST' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/process$/))) return sendJson(res, 202, await processVideo(r[1]!));
+      if (req.method === 'GET' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/clips\/(c\d+)\/stock-terms$/))) return sendJson(res, 200, await stockTerms(r[1]!, r[2]!));
+      if (req.method === 'POST' && (r = m(/^\/api\/videos\/([0-9a-f]{12})\/clips\/(c\d+)\/stock-search$/))) {
+        return sendJson(res, 202, await startStockSearch(r[1]!, r[2]!, await readJsonBody(req)));
+      }
+      if (req.method === 'GET' && p === '/api/stock/pending') return sendJson(res, 200, pendingStock());
+      if (req.method === 'POST' && p === '/api/stock/review') {
+        const body = await readJsonBody(req);
+        const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+        if (!ids.length || (body.verdict !== 'approve' && body.verdict !== 'reject')) throw new HttpError(400, 'send ids and verdict "approve" or "reject"');
+        const done = reviewStock(ids, body.verdict, stockDir);
+        return sendJson(res, 200, { [body.verdict === 'approve' ? 'approved' : 'rejected']: done.map((c) => c.id) });
+      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && (r = m(/^\/stock-media\/(.+)$/))) {
+        const file = safeJoin(stockDir, decodeURIComponent(r[1]!));
+        if (!file || !file.endsWith('.mp4') || !fs.existsSync(file)) throw new HttpError(404, 'not found');
+        return sendFile(req, res, file);
+      }
       if (req.method === 'GET' && p === '/api/jobs') {
         // Newest first; the UI uses this to resume progress after a page refresh.
         return sendJson(res, 200, [...jobs.values()].reverse());

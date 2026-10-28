@@ -130,6 +130,7 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
       projectsFile: path.join(root, 'projects.json'),
       exportsDir: path.join(root, 'exports'),
       openFolder: (d) => opened.push(d),
+      stockDir: path.join(root, 'stock'),
       publisher: new Publisher({ fetchImpl: platform.fetchImpl, secretsDir, env: FAKE_ENV }),
       // Fake YouTube: "downloads" a copy of the test video once the test releases it.
       downloader: async ({ url, videosDir: dir, onProgress }) => {
@@ -478,6 +479,29 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     const c = readClipsDoc(path.join(workDir, videoId)).clips.find((x) => x.id === clipId)!;
     expect(c).toMatchObject({ status: 'approved', title: 'Beep!' });
   }, 60_000);
+
+  it('stock search: needs a transcript; pending clips are listed, previewable and reviewed', async () => {
+    expect((await call('GET', `/api/videos/${videoId}/clips/${clipId}/stock-terms`)).status).toBe(409); // test video: no transcript
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/stock-search`, { terms: [{ word: 'x' }] })).status).toBe(409);
+
+    const dir = path.join(root, 'stock');
+    fs.mkdirSync(path.join(dir, 'search'), { recursive: true });
+    fs.copyFileSync(path.join(videosDir, 'beep.mp4'), path.join(dir, 'search', 'pixabay-1.mp4'));
+    const entry = { id: 'pixabay-1', topic: 'search', file: 'search/pixabay-1.mp4', query: 'paraguay', source: 'pixabay', sourceUrl: 'https://pixabay.com/x', author: 'a', authorUrl: '', license: 'Pixabay', licenseUrl: '', width: 1, height: 1, durationS: 40, bytes: 1, sha256: 'x', downloadedAt: new Date().toISOString(), pending: true, terms: ['paraguay'] };
+    fs.writeFileSync(path.join(dir, 'library.json'), JSON.stringify([entry]));
+
+    const pending = await call('GET', '/api/stock/pending');
+    expect(pending.body).toMatchObject([{ id: 'pixabay-1', terms: ['paraguay'], url: '/stock-media/search/pixabay-1.mp4' }]);
+    const media = await fetch(base + pending.body[0].url);
+    expect(media.status).toBe(200);
+    await media.arrayBuffer();
+    expect((await fetch(`${base}/stock-media/..%2Flibrary.json`)).status).toBe(404);
+
+    expect((await call('POST', '/api/stock/review', { ids: ['pixabay-1'], verdict: 'maybe' })).status).toBe(400);
+    expect((await call('POST', '/api/stock/review', { ids: ['pixabay-1'], verdict: 'approve' })).body).toEqual({ approved: ['pixabay-1'] });
+    expect((await call('GET', '/api/stock/pending')).body).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'library.json'), 'utf8'))[0].pending).toBeUndefined();
+  });
 
   it('clip sets: a preset finds candidates; approving one adds it to the review list and renders it', async () => {
     expect((await call('GET', `/api/videos/${videoId}/sets`)).body).toEqual({ active: 'default', sets: [{ id: 'default', name: 'Default' }] });

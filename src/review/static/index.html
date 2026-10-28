@@ -175,6 +175,19 @@
           </label>
         </div>
         <p id="brollInfo" class="hint broll-info"></p>
+        <div class="stock-search">
+          <button type="button" id="stockFind" class="btn sm" title="Search Pixabay/Pexels for footage of the words in this clip; you approve what joins the library">🔎 Find stock for this clip</button>
+          <div id="stockTerms" class="stock-terms" hidden>
+            <div id="stockTermList" class="term-list"></div>
+            <div class="term-add">
+              <input id="stockTermCustom" type="text" maxlength="40" placeholder="other word, e.g. valencia" aria-label="Another search word">
+              <button type="button" id="stockTermAdd" class="btn sm">Add</button>
+              <button type="button" id="stockGo" class="btn sm primary">Search</button>
+            </div>
+            <p class="hint">Up to 3 new clips per word. Mostly blank footage is dropped automatically; you approve the rest below.</p>
+          </div>
+          <div id="stockPending" class="stock-pending" hidden></div>
+        </div>
 
         <label class="field">
           <span>Background music <small class="muted">ducks under speech</small></span>

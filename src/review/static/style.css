@@ -340,3 +340,19 @@ kbd { font: 11px ui-monospace, monospace; padding: 0 4px; border: 1px solid var(
 .preset-bar select, .preset-bar input[type=text] { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; }
 .preset-bar input[type=text] { flex: 1; min-width: 120px; }
 .preset-bar label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.stock-search { display: grid; gap: 6px; margin: 2px 0 10px; }
+.stock-search > .btn { justify-self: start; }
+.stock-terms { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; display: grid; gap: 6px; }
+.term-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.term-list label { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; cursor: pointer; }
+.term-list label small { color: var(--muted); }
+.term-add { display: flex; gap: 6px; }
+.term-add input { flex: 1; min-width: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12px; }
+.stock-pending { display: grid; gap: 6px; }
+.stock-pending .head { font-size: 12px; font-weight: 600; }
+.pending-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.pending-card { display: grid; gap: 3px; font-size: 11px; }
+.pending-card video { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 6px; background: #000; }
+.pending-card .why { color: var(--muted); overflow-wrap: anywhere; }
+.pending-card .acts { display: flex; gap: 4px; }
+.pending-card .acts button { flex: 1; padding: 2px 0; }

@@ -120,7 +120,7 @@ export function stageHashes(ctx: PipelineContext): { stage: Record<Stage, string
   const reframe = configHash({ cut, reframe: p.reframe, width: source.width, height: source.height });
   const keywords = p.detectors.transcript?.keywords ?? [];
   // B-roll is planned in the caption stage: its settings and the stock library feed this hash.
-  const stockIds = loadStock().map((s) => `${s.id}:${s.topic}:${s.sha256.slice(0, 8)}:${(s.tags ?? []).join('|')}:${s.detail?.length ?? 0}`);
+  const stockIds = loadStock().map((s) => `${s.id}:${s.topic}:${s.sha256.slice(0, 8)}:${(s.tags ?? []).join('|')}:${s.detail?.length ?? 0}${s.terms?.length ? `:${s.terms.join('|')}` : ''}`);
   const caption = configHash({ cut, captions: p.captions, language: p.language, whisper: p.whisper, keywords, broll: p.broll, stockIds, version: 4 });
   const render = configHash({ reframe, caption, RENDER_PARAMS, music: p.music, source });
   return { stage: { ingest, detect, fuse: fuseH, cut, reframe, caption, render }, detectors };
