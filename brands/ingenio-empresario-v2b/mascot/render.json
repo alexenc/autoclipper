@@ -1,0 +1,85 @@
+{
+ "at": "2026-10-31T07:20:17.855Z",
+ "poses": [
+  {
+   "pose": "idle",
+   "seconds": 3,
+   "seam": 0,
+   "blank": false,
+   "webm": "idle.webm",
+   "png": "idle.png"
+  },
+  {
+   "pose": "wave",
+   "seconds": 2.5,
+   "seam": 0,
+   "blank": false,
+   "webm": "wave.webm",
+   "png": "wave.png"
+  },
+  {
+   "pose": "point",
+   "seconds": 2,
+   "seam": 0,
+   "blank": false,
+   "webm": "point.webm",
+   "png": "point.png"
+  },
+  {
+   "pose": "surprised",
+   "seconds": 1.5,
+   "seam": 0,
+   "blank": false,
+   "webm": "surprised.webm",
+   "png": "surprised.png"
+  },
+  {
+   "pose": "celebrate",
+   "seconds": 2.5,
+   "seam": 0,
+   "blank": false,
+   "webm": "celebrate.webm",
+   "png": "celebrate.png"
+  },
+  {
+   "pose": "thinking",
+   "seconds": 3,
+   "seam": 0,
+   "blank": false,
+   "webm": "thinking.webm",
+   "png": "thinking.png"
+  },
+  {
+   "pose": "fly",
+   "seconds": 1,
+   "seam": 0,
+   "blank": false,
+   "webm": "fly.webm",
+   "png": "fly.png"
+  },
+  {
+   "pose": "land",
+   "seconds": 3,
+   "seam": 0,
+   "blank": false,
+   "webm": "land.webm",
+   "png": "land.png"
+  },
+  {
+   "pose": "talk",
+   "seconds": 3,
+   "seam": 0,
+   "blank": false,
+   "webm": "talk.webm",
+   "png": "talk.png"
+  },
+  {
+   "pose": "cta",
+   "seconds": 2.5,
+   "seam": 0,
+   "blank": false,
+   "webm": "cta.webm",
+   "png": "cta.png"
+  }
+ ]
+}

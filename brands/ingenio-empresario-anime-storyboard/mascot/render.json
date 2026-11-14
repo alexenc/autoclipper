@@ -1,0 +1,13 @@
+{
+ "at": "2026-11-02T14:46:31.341Z",
+ "poses": [
+  {
+   "pose": "intro",
+   "seconds": 2.4,
+   "seam": 22.19,
+   "blank": false,
+   "webm": "intro.webm",
+   "png": "intro.png"
+  }
+ ]
+}

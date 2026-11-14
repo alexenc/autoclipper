@@ -27,6 +27,8 @@ judge:
   enabled: true         # only runs when ANTHROPIC_API_KEY is set (milestone 8)
 reframe:
   strategy: blur_pad
+  # Clips that go split (burned-in text under the captions) frame whoever speaks in the top half.
+  split_face: true
   # Attention: open zoomed in (hook) and ease out, then alternate framing at sentence starts.
   motion: {enabled: true, hook_zoom: 1.25, hook_s: 0.8, punch_zoom: 1.12, punch_min_s: 4}
 captions:
@@ -40,6 +42,45 @@ music:
   track: auto        # varied per clip; or a file from music/tracks.json; per-clip override in the review UI
   volume_db: -38     # bed level with nobody talking; sidechain ducks it ~10 dB more under speech
   fade_s: 1
+# Brand mascot as an animated layer: flies in at 0 s saying the hook, asks for a comment mid-clip,
+# CTA in the last 3 s. Off since 2026-11-04 (not performing; the review UI's switch was replaced by
+# the Animations studio). true = every clip gets them on its next render.
+# per_clip: false = clips switched on earlier in the UI don't keep them; true = their own switch wins.
+# Variations: intro cometa|meteoro|espiral|rebote, mid asomo|salto|pensando, outro saludo|fiesta|senala (or rotate / none).
+overlays:
+  enabled: false
+  per_clip: false
+  brand: ingenio-empresario-v2b
+  intro: {variant: rotate, duration_s: 3}
+  mid: {variant: rotate, duration_s: 2.6}
+  outro: {variant: rotate, duration_s: 3}
+  # mid.texts / outro.texts: {es: [...], en: [...]} replace the built-in ones; [brackets] = highlighted.
+# Mascot intro before the clip: the mascot flies in, presents the hook (the hook's first part, or the
+# clip's own text) in a big sticker panel, then a punchy hand-over into the clip. Off for every clip
+# by default; per_clip: true lets the review UI's switch (clip panel > Mascot intro) turn it on per clip.
+# The first brand with a mascot draws it (v3 when the art director delivers it, v2b until then).
+mascot_intro:
+  enabled: false
+  per_clip: true
+  brands: [ingenio-empresario-v3, ingenio-empresario-v2b]
+  duration_s: 2          # whole intro (1.5-3); the clip starts at duration_s - transition_s
+  pose: present          # pose while presenting the hook, from the mascot's POSES (fallback present > point > talk > idle)
+  transition: punchslide # punchslide | whipup | flashzoom (punchy: zoom, push, flash, whoosh) | zoomin | fade | fadeblack | circleopen | wipeup | slideup | smoothup | pixelize
+  transition_s: 0.3
+  background: frame      # frame (the clip's first frame, blurred) | brand (brand colour)
+  sound: ding            # ding on landing | none
+  style: narrated        # narrated (the mascot says hook + context with an ElevenLabs voice, reel look, ~4-7 s) | sticker (the silent 2 s pre-roll above)
+  narrated:
+    brands: [ingenio-empresario-anime, ingenio-empresario-v2b]   # the reels' anime mascot narrates
+    gap_s: 0.15          # silence after the voice before the hand-over
+    poses: { hook: hook, context: present, handover: point }
+    # voice: the mascot's own (review UI > Mascot intro > Voice, saved in brands/<brand>/mascot/voice.json),
+    # else the clip language's voice in `voices`, else `voice`.
+    # Spanish = Spain Spanish only (es-ES): ElevenLabs "Raquel" (library voice: young, bright, cheerful, peninsular).
+    # Others: review UI > Mascot intro > Voice lists only es-ES voices for Spanish clips.
+    voice: { engine: elevenlabs, voice: 1eHrpOW5l98cxiSRjbzJ, speed: 1.1, stability: 0.45, style: "0.35" }
+    voices:
+      en: { engine: elevenlabs, voice: cgSgspJ2msm6clMCkdW9, speed: 1.1, stability: 0.45, style: "0.35" }   # "Jessica" (English, unchanged)
 whisper:
   model: ggml-large-v3-turbo.bin
   dtw: large.v3.turbo

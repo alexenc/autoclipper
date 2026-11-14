@@ -110,6 +110,7 @@ describe.skipIf(!ffmpeg || !ffprobe)('pipeline on a synthetic 60 s video with a 
     cfg.profile.boundaries.target_len_s = 15;
     cfg.profile.captions.enabled = true;
     cfg.profile.captions.highlight_ratio = 1;
+    cfg.profile.reframe = { ...cfg.profile.reframe, layout: 'blur' }; // coloured highlights belong to the blur layout
     await runPipeline(ctx, { stages: ['cut', 'reframe', 'caption', 'render'], force: ['cut'] });
 
     const { clips } = JSON.parse(fs.readFileSync(path.join(ctx.workDir, 'clips.json'), 'utf8')) as { clips: Clip[] };

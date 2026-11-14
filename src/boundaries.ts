@@ -1,4 +1,4 @@
-import type { Profile } from './config.js';
+import type { IllustrationChoice, IntroAnimPreset, IntroStyle, IntroTransition, Profile } from './config.js';
 import { DETECTOR_LABELS } from './detectors/index.js';
 import type { Candidate } from './fusion.js';
 import type { FramingOverride } from './reframe/base.js';
@@ -36,6 +36,53 @@ export interface Clip {
   brollDensity?: number;
   /** Per-clip switch for the 2-3 s retention cutaway (overrides broll.hook.enabled). */
   brollHook?: boolean;
+  /** Top banner text in the card layout (overrides the project template); [brackets] are highlighted. */
+  banner?: string;
+  /** Full-frame layouts: a boxed headline on top for the whole clip, so a muted scroller sees why to stay; [brackets] are highlighted. */
+  headline?: string;
+  /** Split layout: the stock image picked for the bottom half (stock/images id). */
+  splitImage?: string;
+  /** Split layout: a looping motion graphic for the bottom half (motion/<id>), or 'none' for the image. */
+  splitMotion?: string;
+  /** Mascot overlays for this clip (review UI); unset keys follow the profile's `overlays`. */
+  overlays?: ClipOverlays;
+  /** Mascot intro before the clip (review UI); unset keys follow the profile's `mascot_intro`. */
+  mascotIntro?: ClipIntro;
+  /** Animated intro over the first 1-4 s (Animations studio / clip panel); unset keys follow the profile's `intro_anim`. */
+  introAnim?: ClipIntroAnim;
+}
+
+/** Per-clip animated intro: a preset (or 'none') and a fixed length in seconds (default: the first sentence end). */
+export interface ClipIntroAnim {
+  preset?: 'none' | IntroAnimPreset;
+  duration?: number;
+}
+
+/** Per-clip mascot intro: on/off, its own topic text (default: the clip's hook/banner) and hand-over (default: the profile's). */
+export interface ClipIntro {
+  enabled?: boolean;
+  text?: string;
+  transition?: IntroTransition;
+  /** sticker | narrated (default: the profile's `mascot_intro.style`). */
+  style?: IntroStyle;
+  /** Narrated intro: what the mascot says after the hook, one line per line break (max 2; default: a draft from the transcript). */
+  context?: string;
+  /** Narrated intro: true = no context lines at all (the hook alone); `context` is kept so switching back on restores it. */
+  contextOff?: boolean;
+  /** Narrated intro: its illustration (auto, none or a kind; default: the profile's `mascot_intro.narrated.illustration`). */
+  illustration?: IllustrationChoice;
+}
+
+/** Per-clip mascot overlay choices: a variation name, 'rotate' or 'none' per moment, and its own texts. */
+export interface ClipOverlays {
+  enabled?: boolean;
+  intro?: string;
+  mid?: string;
+  outro?: string;
+  /** Speech bubble at second 0 (default: the clip's banner/hook). */
+  hookText?: string;
+  midText?: string;
+  ctaText?: string;
 }
 
 type BoundaryConfig = Profile['boundaries'];
@@ -50,6 +97,12 @@ const isHuman = (c: Clip) =>
   c.broll !== undefined ||
   c.brollDensity !== undefined ||
   c.brollHook !== undefined ||
+  c.banner !== undefined ||
+  c.splitImage !== undefined ||
+  c.splitMotion !== undefined ||
+  c.overlays !== undefined ||
+  c.mascotIntro !== undefined ||
+  c.introAnim !== undefined ||
   Boolean(c.framing?.length);
 
 /**
@@ -210,7 +263,7 @@ export function cutClipsByContext(candidates: Candidate[], cfg: BoundaryConfig, 
   return accepted;
 }
 
-function truncateTitle(text: string, max = 60): string {
+export function truncateTitle(text: string, max = 60): string {
   const t = text.replace(/\s+/g, ' ').trim();
   return t.length <= max ? t : `${t.slice(0, t.lastIndexOf(' ', max - 1) > 20 ? t.lastIndexOf(' ', max - 1) : max - 1)}…`;
 }

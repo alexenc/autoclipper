@@ -1,0 +1,76 @@
+# Explainer reel script (src/reel.ts), rendered with: npm run clipper -- reel lavanderias-2
+# Hookmaster option 2 "Tus 80.000€ parados" (hook_1a3526eb). Visual cues mapped to the template's cards by the developer.
+id: lavanderias-2
+language: es
+project: eric-ponce
+titles:
+  - "Qué hacer con [80.000€] parados: montar una [lavandería]"
+  - Pásaselo a quien tenga [80.000€] y quiera montar una [lavandería]
+brand: ingenio-empresario-anime
+music: chilllofir-loop.ogg
+wpm: 165
+lines:
+  - text: Con los [80.000 euros] que tienes parados te montas una [lavandería].
+    pose: hook
+    cards:
+      - { type: stat, label: "// tus ahorros parados", value: "80.000", unit: "€", icon: euro, chart: spark, badge: PARADOS }
+  - text: Te enseño [cómo funciona].
+    pose: point
+    big: "CÓMO [FUNCIONA]"
+    keep: true
+  - text: Es el negocio que descubrió [Eric Ponce].
+    pose: point
+    cards:
+      - { type: phone, label: "@ponceeric_", text: "LAVANDERÍA", screen: accent }
+  - text: Primero, pensarás que [no te llega].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "1 PRIMERO", label: "pensarás que", text: "no te llega" }
+  - text: Pero montarla cuesta entre [60.000 y 80.000 euros].
+    pose: point
+    keep: true
+    cards:
+      - { type: stat, label: "// montar una lavandería", value: "60-80k€", icon: euro, chart: bars }
+  - text: Te llega [justo].
+    pose: surprised
+    big: "TE LLEGA [JUSTO]"
+  - text: Segundo, pensarás que ese dinero [no vuelve].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "2 SEGUNDO", label: "pensarás que", text: "ese dinero no vuelve" }
+  - text: Pero se recupera en [4 o 5 años].
+    pose: fistpump
+    keep: true
+    cards:
+      - { type: stat, label: "// recuperas la inversión en", value: "4-5", unit: años, icon: calendar, chart: bars, badge: RETORNO }
+  - text: Tercero, pensarás que te puedes [olvidar] de ella.
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "3 TERCERO", label: "pensarás que", text: "te puedes olvidar de ella" }
+  - text: Pues [no].
+    pose: shock
+    big: "PUES [NO]."
+  - text: Alguien tiene que abrirla [cada mañana].
+    pose: surprised
+    cards:
+      - { type: timeline, label: "// alguien tiene que abrirla", items: [L, M, X, J, V, S, D], badge: CADA MAÑANA }
+  - text: Y ese alguien igual eres [tú].
+    pose: hook
+    big: "[TÚ]"
+    keep: true
+  - text: ¿Conoces a [alguien] con 80.000 euros parados?
+    pose: thinking
+    flash: true
+    cards:
+      - { type: chat, label: "// mensaje", title: "¿A quién se lo mandas?", text: "@tu_amigo mira esto", badge: "@" }
+  - text: "[Menciónalo] aquí en comentarios…"
+    pose: point
+    cards:
+      - { type: comment, value: "@", items: ["@tu_amigo", "@tu_socio", "@tu_hermano"] }
+  - text: …y [díselo] así.
+    pose: celebrate
+    cards:
+      - { type: stat, label: "// tus ahorros parados", value: "80.000", unit: "€", icon: euro, chart: spark, badge: PARADOS }

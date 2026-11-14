@@ -1,6 +1,6 @@
 # Uploading clips to YouTube Shorts and TikTok
 
-Clipper uploads **approved, up-to-date** clips from the review UI (**⇪ Upload to Shorts / TikTok…** under the clip
+Clipper uploads **approved, up-to-date** clips from the review UI (**⇪ Upload…** under the clip
 controls). Every upload is one click plus a confirmation, nothing is posted automatically, and every attempt is
 logged in `work/<video_id>/publish_log.jsonl`.
 

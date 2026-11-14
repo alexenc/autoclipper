@@ -1,0 +1,41 @@
+# Explainer reel script (src/reel.ts), edited in the review UI > Animations. CLI: npm run clipper -- reel hemos-conseguido-30-millones-de-fondos-propios-p
+id: hemos-conseguido-30-millones-de-fondos-propios-p
+language: es
+project: seedrocket
+titles:
+  - Hemos conseguido 30 millones de fondos propios para hacer…
+brand: ingenio-empresario-anime
+music: none
+wpm: 165
+lines:
+  - text: Hemos conseguido 30 millones de fondos propios para hacer…
+    pose: surprised
+  - text: Hemos conseguido 30 millones de fondos propios para hacer las 1.000 hectáreas esas.
+    pose: point
+  - text: Y luego 10 millones con el fondo Smart del Santander.
+    pose: point
+  - text: Vale, o sea que aquí...
+    pose: talk
+  - text: Con 40 millones hemos hecho esas 1.000.
+    pose: point
+  - text: Con 40 millones y tú dices, oye, mira, esto está muy bien, pero necesito ir haciendo ampliaciones de capital. ¿Me voy diluyendo?
+    pose: thinking
+  - text: Me voy diluyendo.
+    pose: hook
+  - text: La otra fórmula es como si fuera, entre comillas, ¿no?
+    pose: thinking
+  - text: Tú comentabas, Manu, un modelo franquicia, pero no franquicia.
+    pose: hook
+  - text: No, porque el franquiciado al final tiene que estar operando.
+    pose: talk
+  - text: Nosotros estamos operando por el... ¿Sabes?
+    pose: thinking
+  - text: ¿Tú lo harías? Te leo en [comentarios].
+    pose: cta
+    flash: true
+    cards:
+      - type: comment
+        value: SÍ NO
+        items:
+          - SÍ
+          - NO

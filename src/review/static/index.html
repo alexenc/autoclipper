@@ -6,30 +6,65 @@
   <title>Clipper Review</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="mode-simple">
   <header class="topbar">
     <div class="brand">Clipper <span>review</span></div>
     <label class="project-select">
       <span class="sr-only">Project</span>
-      <select id="projectSelect" aria-label="Project"></select>
+      <select id="projectSelect" aria-label="Project" title="Project: which client or channel these videos belong to"></select>
     </label>
     <button id="projectRulesBtn" class="btn sm" title="Upload rules, music level, move videos or delete this project">⚙ Project settings</button>
     <label class="video-select">
       <span class="sr-only">Video</span>
-      <select id="videoSelect" aria-label="Video"></select>
+      <select id="videoSelect" aria-label="Video" title="The video you are reviewing"></select>
     </label>
     <select id="moveProject" class="move-project" aria-label="Move this video to a project" title="Move this video to a project"></select>
     <span id="videoStatus" class="pill"></span>
-    <button id="processBtn" class="btn">Process</button>
-    <button id="addVideoBtn" class="btn ghost-strong">＋ Add video</button>
-    <button id="exportBtn" class="btn" title="Sync this video's approved, rendered clips into exports/<Project>/approved">⬇ Export approved</button>
+    <button id="processBtn" class="btn" title="Find the best moments in this video and cut them into vertical clips">Process</button>
+    <button id="addVideoBtn" class="btn ghost-strong" title="Download a video from YouTube (or drop a file into the videos folder)">＋ Add video</button>
+    <button id="exportBtn" class="btn" title="Copy this video's approved, rendered clips into exports/<Project>/approved">⬇ Export approved</button>
+    <button id="motionStudioBtn" class="btn ghost" data-adv title="Create looping motion graphics for the bottom half of split clips">🎬 Motion studio</button>
+    <button id="animStudioBtn" class="btn ghost" data-adv title="Explainer reels: script, mascot, ElevenLabs voice, preview and render">🎞 Animations</button>
     <div id="job" class="job" hidden>
       <div class="job-text" id="jobText"></div>
       <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
     </div>
+    <span class="topbar-end">
+      <span id="modeToggle" class="seg mode-toggle" role="group" aria-label="Interface mode">
+        <button type="button" data-uimode="simple" class="on" aria-pressed="true" title="Only what you need to review, trim, approve and export clips">Simple</button>
+        <button type="button" data-uimode="advanced" aria-pressed="false" title="Every tool: B-roll search, intros, animations, virality score, framing overrides">Advanced</button>
+      </span>
+      <button type="button" id="helpBtn" class="btn sm help-btn" title="Keyboard shortcuts and setup status (?)" aria-label="Help: keyboard shortcuts and setup status">?</button>
+    </span>
   </header>
 
+  <div id="setupBanner" class="setup-banner" role="alert" hidden>
+    <div class="setup-main">
+      <b>Setup needed:</b> some required tools are missing, so processing or rendering will fail.
+      <ul id="setupList" class="setup-list"></ul>
+      <button type="button" id="setupDetailsBtn" class="link" aria-expanded="false" hidden>Setup details</button>
+      <ul id="setupOptional" class="setup-list optional" hidden></ul>
+    </div>
+    <button type="button" id="setupDismiss" class="x" aria-label="Dismiss the setup warning" title="Hide until the page is reopened">×</button>
+  </div>
+
   <section id="downloads" class="downloads" aria-label="Downloads" aria-live="polite" hidden></section>
+
+  <section id="welcome" class="welcome" aria-labelledby="welcomeTitle">
+    <div class="welcome-card">
+      <h1 id="welcomeTitle">Welcome to Clipper</h1>
+      <p class="hint">Turn a long video into vertical shorts in three steps.</p>
+      <ol class="steps">
+        <li><b>Add a video</b><span>Paste a YouTube link with <b>＋ Add video</b>, or drop a video file into the <code>videos</code> folder and press <b>Refresh</b>.</span></li>
+        <li><b>Process it</b><span>Clipper finds the best moments, cuts them to vertical and adds captions. It takes a few minutes.</span></li>
+        <li><b>Review &amp; approve</b><span>Watch each clip, trim it, fix the title or framing, then approve and export or upload.</span></li>
+      </ol>
+      <div class="welcome-acts">
+        <button type="button" id="welcomeAdd" class="btn primary">＋ Add video</button>
+        <button type="button" id="welcomeRefresh" class="btn">Refresh</button>
+      </div>
+    </div>
+  </section>
 
   <main class="layout">
     <aside class="list" aria-label="Clips">
@@ -37,6 +72,23 @@
         <span>Clips</span>
         <select id="clipSet" aria-label="Clip set"></select>
       </label>
+      <div class="search" role="search">
+        <input id="searchInput" type="search" maxlength="200" autocomplete="off" placeholder="Search this video… (/)" aria-label="Search inside this video">
+        <div class="search-opts">
+          <span class="seg" role="group" aria-label="Search mode">
+            <button type="button" data-smode="meaning" class="on" title="Ranked by what is talked about, e.g. cuando habla de dinero · consejos para empezar">Meaning</button>
+            <button type="button" data-smode="words" title="Exact words (accents ignored) · &quot;quoted phrase&quot; · invers* = any ending">Words</button>
+          </span>
+          <button type="button" class="sfilter" data-sfilter="questions" aria-pressed="false" title="Questions people ask (tags like ¿no? left out); type to narrow them">❓ Questions</button>
+          <button type="button" class="sfilter" data-sfilter="numbers" aria-pressed="false" title="Figures, amounts, percentages">🔢 Numbers</button>
+          <span class="seg" role="group" aria-label="Sort results">
+            <button type="button" data-ssort="score" title="Best match first">Best</button>
+            <button type="button" data-ssort="time" title="In video order">Time</button>
+          </span>
+        </div>
+        <p id="searchNote" class="search-note" aria-live="polite" hidden></p>
+      </div>
+      <ol id="searchResults" class="results" aria-label="Search results" hidden></ol>
       <nav class="tabs" id="tabs" role="tablist">
         <button data-filter="all" class="tab active" role="tab">All <b id="cntAll">0</b></button>
         <button data-filter="pending" class="tab" role="tab">Pending <b id="cntPending">0</b></button>
@@ -59,10 +111,15 @@
           <div class="face-hint" id="faceHint">Click the person to frame · Esc to cancel</div>
         </div>
         <div class="stale-banner" id="staleBanner" hidden>Changes not rendered yet. Press <b>Re-render</b> to update this video.</div>
+        <div class="process-cta" id="processCta" hidden>
+          <h2 id="processCtaTitle">Process this video</h2>
+          <p id="processCtaText" class="hint"></p>
+          <button type="button" id="processCtaBtn" class="btn primary">Process this video</button>
+        </div>
       </div>
       <div class="range-card" id="rangeCard" hidden>
         <div class="timeline-head">
-          <span>Clip range on the source: drag the handles (or the band) to change start/end</span>
+          <span title="The orange band is the clip inside the full video">Trim: drag the edges (or the whole band) to change where the clip starts and ends</span>
           <span class="range-zoom" role="group" aria-label="Zoom the range strip">
             <button id="zoomOut" class="btn sm" title="Zoom out: see more before/after the clip (or scroll down on the strip)">－</button>
             <button id="zoomIn" class="btn sm" title="Zoom in: finer control near the cut points (or scroll up on the strip)">＋</button>
@@ -82,9 +139,9 @@
           <div class="range-playhead" id="rangePlayhead" role="slider" aria-label="Playhead (source time)" tabindex="0" hidden></div>
         </div>
         <div class="timeline-axis" id="rangeAxis"></div>
-        <div class="framing" id="framing">
+        <div class="framing" id="framing" data-adv>
           <div class="framing-row">
-            <span class="framing-label">Who to frame</span>
+            <span class="framing-label" title="Choose which person the camera follows for part of the clip">Who to follow</span>
             <button id="setIn" class="btn sm" title="Segment starts at the yellow playhead">Set in <kbd>I</kbd></button>
             <output id="segOut" class="seg-out"></output>
             <button id="setOut" class="btn sm" title="Segment ends at the yellow playhead">Set out <kbd>O</kbd></button>
@@ -93,104 +150,106 @@
             <button id="fixCenter" class="btn sm" title="Hold the centre of the frame (wide/two-shot)">Centre / wide</button>
           </div>
           <ul id="overrides" class="overrides"></ul>
-          <p class="hint framing-hint">Move the yellow playhead, set in/out, then pick the person. Overrides beat face_track's automatic choice (ticks on top of the strip) and apply after Re-render.</p>
+          <p class="hint framing-hint">Move the yellow playhead, set in/out, then pick the person. Your choice replaces the automatic speaker pick (ticks on top of the strip) after Re-render.</p>
         </div>
       </div>
-      <div class="timeline-card">
+      <div class="timeline-card" data-adv>
         <div class="timeline-head">
-          <span>Fused score over the whole video</span>
-          <span class="hint">click to preview the source there</span>
+          <span title="How interesting each moment of the whole video is (speech, laughter, topics…), with the clips marked">Highlights timeline</span>
+          <span class="hint">click to preview the video there · top ticks = search results</span>
         </div>
-        <canvas id="timeline" height="120" aria-label="Fused score timeline with clips marked"></canvas>
+        <canvas id="timeline" height="120" aria-label="Highlights timeline of the whole video with clips marked"></canvas>
         <div class="timeline-axis" id="axis"></div>
       </div>
     </section>
 
     <aside class="controls" id="controls" aria-label="Clip controls">
-      <div id="noClip" class="empty">Select a clip.</div>
+      <div id="noClip" class="empty guide-hint">Select a clip.</div>
       <div id="clipForm" hidden>
+        <div class="clip-scroll">
         <div class="clip-head">
           <span id="clipRank" class="rank"></span>
           <span id="clipStatus" class="status"></span>
-          <span id="clipScore" class="score"></span>
+          <span id="clipScore" class="score" data-adv title="How strongly the clip finder rated this moment"></span>
         </div>
 
         <label class="field">
-          <span>Title</span>
+          <span>Title <small class="muted">(used for the file name and uploads)</small></span>
           <input id="title" type="text" maxlength="200" placeholder="Short, catchy title">
         </label>
 
-        <div class="field">
-          <span>Start <small id="startDelta"></small></span>
-          <div class="nudge">
-            <button data-nudge="start:-5">−5</button><button data-nudge="start:-1">−1</button>
-            <output id="startOut"></output>
-            <button data-nudge="start:1">+1</button><button data-nudge="start:5">+5</button>
+        <label class="field" id="headlineField">
+          <span>Headline <small id="headlineNote">on screen for the whole clip · [brackets] = highlighted</small></span>
+          <input id="headline" type="text" maxlength="80" placeholder="e.g. +1.000 españoles a [Andorra] por Sánchez" title="Text shown on screen for the whole clip. Put [brackets] around the words to highlight.">
+        </label>
+
+        <label class="field banner-field" id="bannerField" hidden>
+          <span>Top banner <small class="muted">(say what happens + leave a question open; [brackets] = highlighted)</small></span>
+          <textarea id="banner" rows="2" maxlength="200"></textarea>
+          <span id="bannerPreview" class="banner-preview" aria-live="polite"></span>
+          <span class="banner-acts"><small id="bannerNote" class="muted"></small><button type="button" id="bannerReset" class="btn sm">Use project default</button></span>
+        </label>
+
+        <div class="trim-pair">
+          <div class="field">
+            <span title="Where the clip begins in the full video. [ and ] move it by 1 second.">Start <small id="startDelta"></small></span>
+            <div class="nudge">
+              <button data-nudge="start:-5" title="Start 5 s earlier">−5</button><button data-nudge="start:-1" title="Start 1 s earlier ([)">−1</button>
+              <output id="startOut"></output>
+              <button data-nudge="start:1" title="Start 1 s later (])">+1</button><button data-nudge="start:5" title="Start 5 s later">+5</button>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <span>End <small id="endDelta"></small></span>
-          <div class="nudge">
-            <button data-nudge="end:-5">−5</button><button data-nudge="end:-1">−1</button>
-            <output id="endOut"></output>
-            <button data-nudge="end:1">+1</button><button data-nudge="end:5">+5</button>
+          <div class="field">
+            <span title="Where the clip ends in the full video. , and . move it by 1 second.">End <small id="endDelta"></small></span>
+            <div class="nudge">
+              <button data-nudge="end:-5" title="End 5 s earlier">−5</button><button data-nudge="end:-1" title="End 1 s earlier (,)">−1</button>
+              <output id="endOut"></output>
+              <button data-nudge="end:1" title="End 1 s later (.)">+1</button><button data-nudge="end:5" title="End 5 s later">+5</button>
+            </div>
           </div>
         </div>
         <div class="len-row">
           <span id="lenOut"></span>
-          <button id="previewBounds" class="link">▶ Preview bounds on source</button>
+          <button id="previewBounds" class="link" title="Play this part of the original video">▶ Preview on the original</button>
         </div>
 
         <div class="row2">
           <label class="field">
-            <span>Reframe</span>
+            <span>Framing <small class="muted">(how the wide video fills the vertical frame)</small></span>
             <select id="reframe"></select>
           </label>
-          <label class="field toggle">
+          <label class="field toggle" title="Burn subtitles into the clip">
             <span>Captions</span>
             <input id="captions" type="checkbox">
           </label>
         </div>
 
-        <label class="field toggle broll-toggle">
-          <span>Stock B-roll <small class="muted">(dynamism: stock cutaways at verbs, then nouns; bigger captions)</small></span>
-          <input id="broll" type="checkbox">
-        </label>
-        <div id="brollOpts" class="broll-opts">
-          <label class="broll-opt">
-            <span>Density <small class="muted">cutaways per clip</small></span>
-            <select id="brollDensity" aria-label="B-roll density">
-              <option value="0">0: hook only</option>
-              <option value="1">1: light</option>
-              <option value="2">2</option>
-              <option value="3">3: default</option>
-              <option value="4">4</option>
-              <option value="5">5</option>
-              <option value="6">6: max</option>
-            </select>
-          </label>
-          <label class="broll-opt check">
-            <input id="brollHook" type="checkbox">
-            <span>Insert at 2–3 s <small class="muted">retention hook</small></span>
-          </label>
-        </div>
-        <p id="brollInfo" class="hint broll-info"></p>
-        <div class="stock-search">
-          <button type="button" id="stockFind" class="btn sm" title="Search Pixabay/Pexels for footage of the words in this clip; you approve what joins the library">🔎 Find stock for this clip</button>
-          <div id="stockTerms" class="stock-terms" hidden>
-            <div id="stockTermList" class="term-list"></div>
-            <div class="term-add">
-              <input id="stockTermCustom" type="text" maxlength="40" placeholder="other word, e.g. valencia" aria-label="Another search word">
-              <button type="button" id="stockTermAdd" class="btn sm">Add</button>
-              <button type="button" id="stockGo" class="btn sm primary">Search</button>
-            </div>
-            <p class="hint">Up to 3 new clips per word. Mostly blank footage is dropped automatically; you approve the rest below.</p>
+        <div class="split-image" id="splitImageBox" hidden>
+          <span class="split-head">Bottom image <small class="muted" id="splitReason"></small></span>
+          <div class="split-current">
+            <img id="splitImageNow" alt="Current bottom image">
+            <span><small id="splitImageNote" class="muted"></small>
+              <button type="button" id="imgAuto" class="btn sm" hidden>Pick automatically</button></span>
           </div>
-          <div id="stockPending" class="stock-pending" hidden></div>
+          <div class="split-adv" data-adv>
+            <button type="button" id="imgFind" class="btn sm">🔎 Find image for this clip</button>
+            <div id="imgTerms" class="stock-terms" hidden>
+              <div id="imgTermList" class="term-list"></div>
+              <div class="term-add">
+                <input id="imgTermCustom" type="text" maxlength="40" placeholder="other word, e.g. quirófano" aria-label="Another image search word">
+                <button type="button" id="imgTermAdd" class="btn sm">Add</button>
+                <button type="button" id="imgGo" class="btn sm primary">Search</button>
+              </div>
+            </div>
+            <div id="imgResults" class="image-grid" hidden></div>
+            <span class="split-head">Motion loop <small class="muted">(an animation under the video instead of the image)</small></span>
+            <div id="motionGrid" class="image-grid motion-grid"></div>
+            <button type="button" id="motionStudioOpen" class="btn sm">🎬 Open motion studio: create a new loop</button>
+          </div>
         </div>
 
         <label class="field">
-          <span>Background music <small class="muted">ducks under speech</small></span>
+          <span>Background music <small class="muted">(gets quieter under speech)</small></span>
           <select id="music"></select>
         </label>
         <label class="field music-level">
@@ -206,18 +265,144 @@
           <div id="reasons" class="chips"></div>
         </div>
 
-        <div class="actions">
-          <button id="rerender" class="btn">Re-render</button>
-          <button id="approve" class="btn ok">Approve <kbd>A</kbd></button>
-          <button id="reject" class="btn bad">Reject <kbd>X</kbd></button>
-        </div>
-        <a id="downloadClip" class="btn wide download-link" hidden download>⬇ Download this clip (.mp4)</a>
-        <button id="publish" class="btn ghost-strong wide" title="Upload this approved clip to YouTube Shorts and/or TikTok">⇪ Upload to Shorts / TikTok…</button>
         <ul id="publishedInfo" class="published-info" hidden></ul>
-        <p class="keys"><kbd>J</kbd>/<kbd>K</kbd> next/prev · <kbd>R</kbd> re-render · <kbd>[</kbd>/<kbd>]</kbd> start ±1 s · <kbd>,</kbd>/<kbd>.</kbd> end ±1 s</p>
+
+        <details class="group" data-group="broll" id="grpBroll">
+          <summary>B-roll <small class="muted">stock cutaways</small></summary>
+          <div class="group-body">
+            <label class="field toggle broll-toggle">
+              <span>Stock B-roll <small class="muted">(short stock shots that match the words; bigger captions)</small></span>
+              <input id="broll" type="checkbox">
+            </label>
+            <div id="brollOpts" class="broll-opts">
+              <label class="broll-opt">
+                <span>Density <small class="muted">cutaways per clip</small></span>
+                <select id="brollDensity" aria-label="B-roll density">
+                  <option value="0">0: hook only</option>
+                  <option value="1">1: light</option>
+                  <option value="2">2</option>
+                  <option value="3">3: default</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6">6: max</option>
+                </select>
+              </label>
+              <label class="broll-opt check" title="A cutaway 2–3 seconds in keeps viewers watching">
+                <input id="brollHook" type="checkbox">
+                <span>Insert at 2–3 s <small class="muted">retention hook</small></span>
+              </label>
+            </div>
+            <p id="brollInfo" class="hint broll-info"></p>
+            <div class="stock-search" id="stockSearch" data-adv>
+              <button type="button" id="stockFind" class="btn sm" title="Search Pixabay/Pexels for footage of the words in this clip; you approve what joins the library">🔎 Find stock for this clip</button>
+              <div id="stockTerms" class="stock-terms" hidden>
+                <div id="stockTermList" class="term-list"></div>
+                <div class="term-add">
+                  <input id="stockTermCustom" type="text" maxlength="40" placeholder="other word, e.g. valencia" aria-label="Another search word">
+                  <button type="button" id="stockTermAdd" class="btn sm">Add</button>
+                  <button type="button" id="stockGo" class="btn sm primary">Search</button>
+                </div>
+                <p class="hint">Up to 3 new clips per word. Mostly blank footage is dropped automatically; you approve the rest below.</p>
+              </div>
+              <div id="stockPending" class="stock-pending" hidden></div>
+            </div>
+          </div>
+        </details>
+
+        <details class="group" data-group="intro" id="grpIntro" data-adv>
+          <summary>Intro &amp; animations</summary>
+          <div class="group-body">
+            <div class="overlays-box anim-box" id="animBox">
+              <span class="split-head">🎞 Animations <small class="muted">(explainer reel: mascot + voice + cards, from this clip)</small></span>
+              <p id="animNote" class="hint"></p>
+              <div class="anim-acts">
+                <label class="check"><input id="animUseHook" type="checkbox" checked> hook</label>
+                <label class="check"><input id="animUseTranscript" type="checkbox" checked> transcript</label>
+                <button type="button" id="animFromClip" class="btn sm primary">＋ Reel from this clip</button>
+                <button type="button" id="animOpen" class="btn sm">Open studio</button>
+              </div>
+              <div class="intro-anim" id="introAnimBox">
+                <span class="split-head">Intro preset <small class="muted">(over the speaker from frame 0; captions start when it ends)</small></span>
+                <div class="row2">
+                  <label class="field"><span>Preset</span><select id="introAnimPreset" aria-label="Intro preset"></select></label>
+                  <label class="field"><span>Length</span><select id="introAnimDur" aria-label="Intro length"></select></label>
+                </div>
+                <div class="anim-acts"><button type="button" id="introAnimPreview" class="btn sm">▶ Preview the first seconds</button></div>
+                <p id="introAnimNote" class="hint"></p>
+                <video id="introAnimVideo" class="ov-preview" controls playsinline hidden></video>
+              </div>
+              <div class="intro-anim" id="mascotIntroBox">
+                <span class="split-head">Mascot intro <small class="muted">(before the clip: the mascot gives the hook → hand-over)</small></span>
+                <div class="row2">
+                  <label class="field"><span>Intro</span><select id="mascotIntroOn" aria-label="Mascot intro on or off"></select></label>
+                  <label class="field"><span>Hand-over</span><select id="mascotIntroTransition" aria-label="Mascot intro hand-over"></select></label>
+                </div>
+                <div class="row2">
+                  <label class="field"><span>Look</span><select id="mascotIntroStyle" aria-label="Mascot intro look"></select></label>
+                  <label class="field"><span>Voice <small class="muted">(per mascot)</small></span><select id="mascotIntroVoice" aria-label="Narrated intro voice (ElevenLabs)"></select></label>
+                </div>
+                <label class="field" id="mascotIntroArtField"><span>Illustration <small class="muted">(narrated: the cartoon in the page's middle)</small></span><select id="mascotIntroArt" aria-label="Narrated intro illustration"></select></label>
+                <label class="field"><span>Hook <small class="muted">([brackets] = highlighted; empty = the clip's hook)</small></span><input id="mascotIntroText" type="text" maxlength="120" aria-label="Mascot intro hook text"></label>
+                <div class="field" id="mascotIntroContextField"><span><label class="check"><input id="mascotIntroContextOn" type="checkbox" checked aria-label="Narrated intro context on or off"> Context</label> <small class="muted">(narrated: what the viewer is about to see, 1–2 lines; [brackets] = key words; empty = the draft; untick = no context, the hook alone)</small></span><textarea id="mascotIntroContext" rows="2" maxlength="400" aria-label="Narrated intro context lines"></textarea></div>
+                <div class="anim-acts"><button type="button" id="mascotIntroPreview" class="btn sm">▶ Preview the intro</button></div>
+                <p id="mascotIntroNote" class="hint"></p>
+                <video id="mascotIntroVideo" class="ov-preview" controls playsinline hidden></video>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="group" data-group="virality" id="grpVirality" data-adv>
+          <summary>Virality <small class="muted">score &amp; auto-optimize</small></summary>
+          <div class="group-body">
+            <div class="virality">
+              <select id="viralPlatform" aria-label="Platform to score for">
+                <option value="tiktok">TikTok</option>
+                <option value="shorts">Shorts</option>
+                <option value="instagram">Reels</option>
+              </select>
+              <button id="viralBtn" class="btn sm" title="Claude watches this render and scores its viral potential (0-100) with fixes. Takes 1-2 minutes; you can keep editing.">🔥 Virality score</button>
+              <span id="viralScore" class="viral-score" hidden></span>
+            </div>
+            <div class="virality">
+              <button id="optBtn" class="btn sm" title="Score → Claude edits the clip (cut, title, hook texts, intro, captions, B-roll) from the fixes → re-render → score again, until two scores in a row reach 90, or 4 edit rounds. The best version is kept. About 3-4 minutes a round.">🎯 Optimize to 90+</button>
+              <button id="optStop" class="btn sm bad" hidden>Stop</button>
+            </div>
+            <ol id="optRounds" class="opt-rounds" hidden></ol>
+            <details id="viralReport" class="viral-report" hidden><summary>Virality report</summary><div id="viralBody" class="viral-body"></div></details>
+          </div>
+        </details>
+        </div>
+
+        <div class="action-bar" role="group" aria-label="Clip actions">
+          <div class="actions">
+            <button id="rerender" class="btn" title="Make the video again with your changes (R)">Re-render <kbd>R</kbd></button>
+            <button id="approve" class="btn ok" title="Keep this clip (A)">Approve <kbd>A</kbd></button>
+            <button id="reject" class="btn bad" title="Drop this clip (X)">Reject <kbd>X</kbd></button>
+          </div>
+          <div class="actions-2">
+            <a id="downloadClip" class="btn sm download-link" hidden download>⬇ Download</a>
+            <button id="publish" class="btn sm ghost-strong" title="Upload this approved clip to YouTube Shorts and/or TikTok">⇪ Upload…</button>
+          </div>
+        </div>
       </div>
     </aside>
   </main>
+
+  <!-- In-page prompt/confirm (see ask() in app.js): browsers can silently suppress the native ones. -->
+  <dialog id="askDialog" class="add-dialog ask-dialog">
+    <form id="askForm" method="dialog">
+      <h2 id="askTitle"></h2>
+      <p id="askText" class="hint ask-text"></p>
+      <label id="askField" class="field">
+        <input id="askInput" type="text" maxlength="60" autocomplete="off">
+      </label>
+      <div class="dialog-actions">
+        <button type="button" id="askCancel" class="btn">Cancel</button>
+        <button type="submit" id="askOk" value="ok" class="btn primary">OK</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="addDialog" class="add-dialog">
     <form id="addForm" method="dialog">
@@ -320,10 +505,14 @@
           <input id="rulesHashtags" type="text" placeholder="reental inversion inmobiliaria">
         </label>
         <label class="field">
-          <span>Fixed mentions <small class="muted">({mentions})</small></span>
+          <span>Fixed mentions <small class="muted">({mentions}; also shown in the clip intro)</small></span>
           <input id="rulesMentions" type="text" placeholder="reental.co">
         </label>
       </div>
+      <label class="field">
+        <span>YouTube channel <small class="muted">(@handle; shown in the clip intro, empty = not shown)</small></span>
+        <input id="rulesYoutubeChannel" type="text" maxlength="120" placeholder="@reental">
+      </label>
       <label class="field">
         <span>Title concept <small class="muted">(the one idea every title says)</small></span>
         <input id="rulesConcept" type="text" maxlength="300" placeholder="Aprende a invertir en inmobiliario con poco capital">
@@ -355,6 +544,30 @@
           <output id="rulesMusicOut">100%</output>
         </div>
       </label>
+      <fieldset class="manage-project card-layout">
+        <legend>Card layout · horizontal videos ("Blurred background" framing)</legend>
+        <p class="hint">Whole video on black, a banner above it and the brand below. Captions stay white with a black outline.</p>
+        <div class="row2">
+          <label class="field">
+            <span>Brand under the video</span>
+            <input id="rulesBrandName" type="text" maxlength="40" placeholder="Eric Ponce">
+          </label>
+          <label class="field">
+            <span>Icon</span>
+            <select id="rulesBrandIcon"><option value="youtube">YouTube</option><option value="none">None</option></select>
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">
+            <span>Banner text <small class="muted">({title} {project} {brand}; each clip can override)</small></span>
+            <input id="rulesBannerText" type="text" maxlength="200" placeholder="{title}">
+          </label>
+          <label class="field">
+            <span>Highlight colour</span>
+            <input id="rulesBannerColor" type="color" value="#FFD400">
+          </label>
+        </div>
+      </fieldset>
       <fieldset class="manage-project interests">
         <legend>Clip interests · what the heatmap looks for</legend>
         <div class="preset-bar">
@@ -387,6 +600,181 @@
       </div>
     </form>
   </dialog>
+
+  <dialog id="motionDialog" class="add-dialog motion-dialog" aria-labelledby="motionDialogTitle">
+    <div class="motion-studio">
+      <div class="ms-head">
+        <h2 id="motionDialogTitle">🎬 Motion studio</h2>
+        <span id="msUsage" class="ms-usage muted"></span>
+        <button type="button" id="msClose" class="btn sm" aria-label="Close the motion studio">Close</button>
+      </div>
+      <div class="ms-body">
+        <section class="ms-create" aria-label="Create a motion loop">
+          <h3>Instructions for the new loop</h3>
+          <textarea id="msPrompt" rows="9" maxlength="2000" placeholder="Describe it like a brief: what moves and how, the sequence (first…, then…), colours, pace, mood, anything to avoid. E.g. gold coins drop one by one into three stacks that grow, a soft flash when a stack is full, then all stacks sink and it starts again. Dark navy background, warm glow, calm pace." aria-label="Instructions for the animation"></textarea>
+          <div class="ms-chips" id="msChips" aria-label="Add a style"></div>
+          <div class="ms-row">
+            <label class="field">
+              <span>Loop length</span>
+              <select id="msSeconds" aria-label="Loop length">
+                <option value="">Auto (6–8 s)</option>
+                <option value="5">5 s</option>
+                <option value="10">10 s</option>
+                <option value="15">15 s</option>
+                <option value="20">20 s</option>
+                <option value="30">30 s</option>
+                <option value="45">45 s</option>
+                <option value="60">60 s</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Words to show <small class="muted">(optional)</small></span>
+              <input id="msText" type="text" maxlength="60" placeholder="e.g. the brand">
+            </label>
+          </div>
+          <button type="button" id="msCreate" class="btn primary">✨ Create with Claude</button>
+          <p class="hint">Claude writes the animation, tests it, looks at its frames and polishes it, then it is rendered as a seamless loop. Usually 2–4 minutes; you can close this window, it keeps going.</p>
+          <div id="msJobs" class="ms-jobs" aria-live="polite"></div>
+        </section>
+        <section class="ms-library" aria-label="Motion library">
+          <div class="ms-lib-head">
+            <h3>Library <small class="muted" id="msCount"></small></h3>
+            <small class="muted" id="msClipNote"></small>
+          </div>
+          <div id="msGrid" class="ms-grid"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Animations studio: explainer reels (src/reel.ts, src/reel_studio.ts) edited, voiced, previewed and rendered here. -->
+  <dialog id="reelDialog" class="add-dialog reel-dialog" aria-labelledby="reelDialogTitle">
+    <div class="reel-studio">
+      <div class="ms-head">
+        <h2 id="reelDialogTitle">🎞 Animations</h2>
+        <span id="rsProjectNote" class="muted"></span>
+        <span class="spacer"></span>
+        <button type="button" id="rsClose" class="btn sm" aria-label="Close the animations studio">Close</button>
+      </div>
+      <div class="rs-body">
+        <section class="rs-list" aria-label="Reels">
+          <h3>New reel</h3>
+          <div class="rs-new">
+            <button type="button" id="rsFromClip" class="btn sm primary" title="Opening line = the clip's hook; then its transcript, one sentence per line">＋ From the selected clip</button>
+            <div class="rs-row">
+              <input id="rsTopic" type="text" maxlength="240" placeholder="…or a topic, e.g. Las cuentas de una lavandería" aria-label="Topic for a new reel">
+              <button type="button" id="rsFromTopic" class="btn sm">＋ From scratch</button>
+            </div>
+          </div>
+          <h3>Clip intro preset <small class="muted">(1–4 s over the speaker)</small></h3>
+          <div class="rs-intro" id="rsIntro">
+            <p id="rsIntroClip" class="hint"></p>
+            <label class="field"><span>Preset</span><select id="rsIntroPreset" aria-label="Intro preset for the selected clip"></select></label>
+            <label class="field"><span>Length</span><select id="rsIntroDur" aria-label="Intro length for the selected clip"></select></label>
+            <div class="rs-row">
+              <button type="button" id="rsIntroApply" class="btn sm primary">Apply to clip</button>
+              <button type="button" id="rsIntroPreview" class="btn sm">▶ Preview</button>
+            </div>
+            <p id="rsIntroNote" class="hint"></p>
+            <video id="rsIntroVideo" class="ov-preview" controls playsinline hidden></video>
+          </div>
+          <h3>Reels <small class="muted" id="rsCount"></small>
+            <label class="rs-all"><input id="rsAllProjects" type="checkbox"> all projects</label></h3>
+          <ul id="rsReels" class="rs-reels"></ul>
+        </section>
+
+        <section class="rs-editor" aria-label="Script">
+          <p id="rsEmpty" class="ms-empty">Pick a reel on the left, or start a new one.</p>
+          <div id="rsForm" hidden>
+            <div class="rs-head">
+              <code id="rsId"></code>
+              <span id="rsDirty" class="pill" hidden>unsaved</span>
+              <span class="spacer"></span>
+              <button type="button" id="rsSave" class="btn sm primary">Save</button>
+            </div>
+            <div class="rs-grid">
+              <label class="field rs-wide">
+                <span>Titles <small class="muted">(one per line; used for the export name when the project has no title variations)</small></span>
+                <textarea id="rsTitles" rows="2" maxlength="1200"></textarea>
+              </label>
+              <label class="field"><span>Project</span><select id="rsProject"></select></label>
+              <label class="field"><span>Language</span><input id="rsLanguage" type="text" maxlength="5"></label>
+              <label class="field"><span>Brand <small class="muted">(mascot + palette)</small></span><select id="rsBrand"></select></label>
+              <label class="field"><span>Music</span><select id="rsMusic"></select></label>
+              <label class="field"><span>Music level <small class="muted" id="rsMusicDbOut"></small></span><input id="rsMusicDb" type="range" min="-40" max="-6" step="1"></label>
+              <label class="field"><span>Pace without voice <small class="muted" id="rsWpmOut"></small></span><input id="rsWpm" type="range" min="80" max="260" step="5"></label>
+            </div>
+            <details class="rs-palette">
+              <summary>Palette <small class="muted">(page, ink, key words, cards…)</small></summary>
+              <div id="rsStyle" class="rs-style"></div>
+              <div class="rs-row"><button type="button" id="rsBrandPalette" class="btn sm">Use the brand's palette</button><button type="button" id="rsResetPalette" class="btn sm">Reference look</button></div>
+            </details>
+            <fieldset class="rs-voice">
+              <legend>Voice</legend>
+              <p id="rsKeyNote" class="rs-warn" hidden></p>
+              <div class="rs-grid">
+                <label class="field"><span>Engine</span>
+                  <select id="rsEngine"><option value="">No voice (estimated timing)</option><option value="elevenlabs">ElevenLabs</option><option value="gemini">Gemini</option></select></label>
+                <label class="field"><span>Voice <button type="button" id="rsLoadVoices" class="link">load list</button></span>
+                  <select id="rsVoiceList"><option value="">—</option></select></label>
+                <label class="field"><span>Voice id</span><input id="rsVoice" type="text" maxlength="64" placeholder="voice_id"></label>
+                <label class="field"><span>Model <small class="muted" id="rsModelDefault"></small></span><input id="rsModel" type="text" maxlength="64"></label>
+                <label class="field"><span>Speed <small class="muted" id="rsSpeedOut"></small></span><input id="rsSpeed" type="range" min="0.7" max="1.2" step="0.05"></label>
+                <label class="field"><span>Stability <small class="muted" id="rsStabilityOut"></small></span><input id="rsStability" type="range" min="0" max="1" step="0.05"></label>
+                <label class="field"><span>Similarity <small class="muted" id="rsSimilarityOut"></small></span><input id="rsSimilarity" type="range" min="0" max="1" step="0.05"></label>
+                <label class="field"><span>Style <small class="muted">(ElevenLabs 0-1 · Gemini: words)</small></span><input id="rsStyleTts" type="text" maxlength="200"></label>
+              </div>
+              <audio id="rsVoicePreview" controls hidden></audio>
+            </fieldset>
+            <h3 class="rs-lines-head">Script <small class="muted">click a word to make it a key word ([brackets]); 🔊 = voice cached for that line</small></h3>
+            <ol id="rsLines" class="rs-lines"></ol>
+            <button type="button" id="rsAddLine" class="btn sm">＋ Add line</button>
+          </div>
+        </section>
+
+        <section class="rs-preview" aria-label="Preview">
+          <div class="rs-frame"><img id="rsFrame" alt="Reel frame preview"></div>
+          <input id="rsTime" type="range" min="0" max="10" step="0.05" value="0" aria-label="Preview time">
+          <div class="rs-row"><output id="rsTimeOut">0.0 s</output><span class="spacer"></span><small class="muted" id="rsTiming"></small></div>
+          <ul id="rsNotes" class="rs-notes"></ul>
+          <button type="button" id="rsVoiceBtn" class="btn wide">🔊 Generate voice</button>
+          <button type="button" id="rsRenderBtn" class="btn wide primary">🎬 Render &amp; export</button>
+          <div id="rsJob" class="job" hidden><div class="job-text" id="rsJobText"></div><div class="bar"><div class="bar-fill" id="rsJobBar"></div></div></div>
+          <video id="rsVideo" class="ov-preview" controls playsinline hidden></video>
+          <p id="rsExported" class="hint"></p>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="helpDialog" class="add-dialog help-dialog" aria-labelledby="helpTitle">
+    <div class="help-body">
+      <h2 id="helpTitle">Keyboard shortcuts</h2>
+      <p class="hint">They work whenever you are not typing in a box.</p>
+      <dl class="keys-list">
+        <dt><kbd>J</kbd> / <kbd>K</kbd></dt><dd>Next / previous clip</dd>
+        <dt><kbd>A</kbd></dt><dd>Approve the clip</dd>
+        <dt><kbd>X</kbd></dt><dd>Reject the clip</dd>
+        <dt><kbd>R</kbd></dt><dd>Re-render with your changes</dd>
+        <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Start 1 s earlier / later</dd>
+        <dt><kbd>,</kbd> / <kbd>.</kbd></dt><dd>End 1 s earlier / later</dd>
+        <dt><kbd>&lt;</kbd> / <kbd>&gt;</kbd></dt><dd>Slower / faster playback</dd>
+        <dt><kbd>/</kbd></dt><dd>Search inside the video</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Back to the clip from a preview</dd>
+        <dt><kbd>I</kbd> / <kbd>O</kbd> / <kbd>P</kbd></dt><dd>Advanced: set in / set out / pick the person to follow</dd>
+        <dt><kbd>?</kbd></dt><dd>This help</dd>
+      </dl>
+      <section id="helpSetup" class="help-setup" hidden>
+        <h2>Setup status</h2>
+        <ul id="helpSetupList" class="setup-status"></ul>
+      </section>
+      <div class="dialog-actions">
+        <button type="button" id="helpClose" class="btn primary">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <button type="button" id="motionPill" class="motion-pill" hidden aria-live="polite"></button>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script src="/static/app.js"></script>

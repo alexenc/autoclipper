@@ -1,0 +1,35 @@
+name: lol
+language: es            # whisper language hint; null = autodetect
+# League of Legends broadcasts (LCK / LEC / Worlds style): top scoreboard, bottom stats panel,
+# player cam on the right above the minimap. Rects are [x1, y1, x2, y2] in 0..1 of the frame.
+detectors:
+  audio_energy:   {weight: 0.30, smooth_s: 2}
+  transcript:     {weight: 0.25, keywords: [pentakill, quadrakill, triple, doble, ace, barón, baron, nashor, dragón, dragon, alma, robo, roba, steal, flash, muere, muerto, se lo cargan, pelea, teamfight, increíble, qué locura, brutal, madre mía, vamos, no puede ser, se acabó, nexo, inhibidor]}
+  scene_cuts:     {weight: 0.05, replay_window_s: 20}
+  game_action:
+    weight: 0.40
+    game: [0, 0.10, 1, 0.755]
+    exclude: [[0.755, 0.49, 1, 0.755], [0.86, 0.09, 1, 0.17]]
+    hud: [0.15, 0.77, 0.75, 1]   # stats panel: when it's missing it isn't gameplay (desk, draft, ads)
+fusion:
+  window_s: 4
+  min_peak_distance_s: 40
+boundaries:
+  mode: fixed           # fights, not sentences: cut around the action peak
+  pre_s: 14
+  post_s: 8
+  min_len_s: 15
+  max_len_s: 50
+  snap_to_scene_cut: false
+  top_n: 15
+judge:
+  enabled: false
+reframe:
+  strategy: action_track
+  action_area:
+    game: [0, 0.10, 1, 0.755]
+    exclude: [[0.755, 0.49, 1, 0.755], [0.86, 0.09, 1, 0.17]]
+  action_track: {aspect: 1, zoom: 1}
+captions:
+  enabled: true
+  style: bold_center

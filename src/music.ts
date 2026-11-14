@@ -96,7 +96,7 @@ export function musicFor(clipId: string, clipLen: number, cfg: MusicConfig, trac
  * To 48 kHz stereo float. Mono is copied to both channels at full level: ffmpeg's default
  * mono->stereo rematrix treats mono as centre and drops it 3 dB, which would make voices quieter.
  */
-function toStereo(channels: number | undefined): string {
+export function toStereo(channels: number | undefined): string {
   const base = 'aresample=48000,aformat=sample_fmts=fltp';
   return channels === 1 ? `${base},pan=stereo|c0=c0|c1=c0` : `${base}:channel_layouts=stereo`;
 }
@@ -104,14 +104,17 @@ function toStereo(channels: number | undefined): string {
 /**
  * Audio graph: voice (input 0) + bed (input 1). The bed is gain-matched, faded, and sidechain-
  * compressed by the voice so it drops under speech; amix without normalisation keeps the
- * voice at its original level.
+ * voice at its original level. `leadS` > 0 (a mascot intro before the clip): the voice starts that
+ * much later while the bed already plays under the intro.
  */
-export function musicAudioGraph(m: MusicMix, clipLen: number, voiceChannels: number): string {
-  const fadeOut = Math.max(0, clipLen - m.fadeS).toFixed(2);
+export function musicAudioGraph(m: MusicMix, clipLen: number, voiceChannels: number, leadS = 0): string {
+  const total = clipLen + leadS;
+  const fadeOut = Math.max(0, total - m.fadeS).toFixed(2);
   const bed = `[1:a:0]${toStereo(m.channels)},volume=${m.gainDb}dB,afade=t=in:st=0:d=${m.fadeS},afade=t=out:st=${fadeOut}:d=${m.fadeS}`;
-  if (voiceChannels <= 0) return `${bed},atrim=0:${clipLen.toFixed(3)}[aout]`;
+  if (voiceChannels <= 0) return `${bed},atrim=0:${total.toFixed(3)}[aout]`;
+  const delay = leadS > 0 ? `,adelay=delays=${Math.round(leadS * 1000)}:all=1` : '';
   return [
-    `[0:a:0]${toStereo(voiceChannels)},asplit=2[voice][key]`,
+    `[0:a:0]${toStereo(voiceChannels)}${delay},asplit=2[voice][key]`,
     `${bed}[bed]`,
     `[bed][key]sidechaincompress=threshold=0.015:ratio=10:attack=15:release=350[duck]`,
     `[voice][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]`,

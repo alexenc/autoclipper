@@ -2,12 +2,72 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
+import { TtsSchema } from './tts.js';
 import { deepMerge, isPlainObject, sha1, stableStringify } from './util.js';
 
 export class ConfigError extends Error {}
 
 /** Per-detector settings: a weight plus detector-specific keys. */
 const DetectorConfig = z.object({ weight: z.number().min(0) }).passthrough();
+
+/**
+ * Mascot overlay variations per moment of a clip (src/overlays.ts draws them). Kept here so the
+ * profile schema can check names without loading the canvas code.
+ */
+export const OVERLAY_VARIANTS = {
+  /** Second 0: the mascot flies in and says the hook. */
+  intro: ['cometa', 'meteoro', 'espiral', 'rebote'],
+  /** Mid-clip, near the key moment: asks for a comment. */
+  mid: ['asomo', 'salto', 'pensando'],
+  /** The last seconds: call to action (follow, comment, save). */
+  outro: ['saludo', 'fiesta', 'senala'],
+} as const;
+export type OverlayMoment = keyof typeof OVERLAY_VARIANTS;
+
+/** 'rotate' (varied per clip, stable across re-renders), 'none', or one variation by name. */
+const overlayVariant = (moment: OverlayMoment) =>
+  z
+    .string()
+    .refine((v) => v === 'rotate' || v === 'none' || (OVERLAY_VARIANTS[moment] as readonly string[]).includes(v), {
+      message: `must be rotate, none or one of ${OVERLAY_VARIANTS[moment].join(', ')}`,
+    })
+    .default('rotate');
+
+/**
+ * Animated intro presets drawn over the clip's first 1-4 s (src/intro_anim.ts), picked in the
+ * Animations studio and the clip panel. Kept here so the schema can check names without the canvas code.
+ */
+export const INTRO_ANIM_PRESETS = ['retencion'] as const;
+export type IntroAnimPreset = (typeof INTRO_ANIM_PRESETS)[number];
+
+/**
+ * Hand-overs from the mascot intro to the clip (src/mascot_intro.ts). The first three are punchy
+ * (zoom punch + push with a whip blur + white flash + whoosh, PUNCH_FX); the rest are plain ffmpeg xfades.
+ */
+export const INTRO_TRANSITIONS = ['punchslide', 'whipup', 'flashzoom', 'zoomin', 'fade', 'fadeblack', 'circleopen', 'wipeup', 'slideup', 'smoothup', 'pixelize'] as const;
+export type IntroTransition = (typeof INTRO_TRANSITIONS)[number];
+
+/**
+ * The two mascot intro looks: `sticker` (the silent 1.5-3 s pre-roll, src/mascot_intro.ts) and
+ * `narrated` (a 4-8 s mini-reel in the explainer-reel look where the mascot says the hook and what
+ * the clip is about with an ElevenLabs voice, src/narrated_intro.ts).
+ */
+export const INTRO_STYLES = ['sticker', 'narrated'] as const;
+export type IntroStyle = (typeof INTRO_STYLES)[number];
+
+/**
+ * The narrated intro's illustrations (src/intro_illustration.ts), the cartoon in the page's empty
+ * middle: tree (crops: chopped, falls, money bursts out), house (real estate), chart (growth),
+ * money (the fallback: the title's number counting up, or a money bag).
+ */
+export const ILLUSTRATION_KINDS = ['tree', 'house', 'chart', 'money'] as const;
+export type IllustrationKind = (typeof ILLUSTRATION_KINDS)[number];
+/** auto = picked from the title's words; none = the empty page (the look before illustrations). */
+export const ILLUSTRATION_CHOICES = ['auto', 'none', ...ILLUSTRATION_KINDS] as const;
+export type IllustrationChoice = (typeof ILLUSTRATION_CHOICES)[number];
+
+/** Texts by language code (es, en...); one is picked per clip, in rotation. */
+const overlayTexts = (defaults: Record<string, string[]>) => z.record(z.array(z.string().min(1).max(120)).min(1)).default(defaults);
 
 export const ProfileSchema = z.object({
   name: z.string(),
@@ -35,7 +95,7 @@ export const ProfileSchema = z.object({
     .default({}),
   judge: z.object({ enabled: z.boolean().default(false) }).passthrough().default({}),
   reframe: z
-    .object({ strategy: z.enum(['blur_pad', 'ball_track', 'face_track']).default('blur_pad') })
+    .object({ strategy: z.enum(['blur_pad', 'ball_track', 'face_track', 'action_track', 'split', 'split_face']).default('blur_pad') })
     .passthrough()
     .default({}),
   captions: z
@@ -145,6 +205,148 @@ export const ProfileSchema = z.object({
        */
       volume_db: z.number().min(-60).max(-10).default(-35.7),
       fade_s: z.number().min(0).max(5).default(1),
+    })
+    .default({}),
+  /**
+   * The brand mascot as an animated layer over the finished clip (on top of captions): it flies in
+   * at second 0 with the hook in a speech bubble, comes back mid-clip asking for a comment, and
+   * closes with a call to action. Off by default; per-clip switches count only with `per_clip`.
+   */
+  overlays: z
+    .object({
+      enabled: z.boolean().default(false),
+      /**
+       * Honour a clip's own on/off (clips.json `overlays.enabled`). false (default since 2026-11-04,
+       * when the review UI's switch was removed) = `enabled` decides for every clip, so clips switched
+       * on earlier don't keep them.
+       */
+      per_clip: z.boolean().default(false),
+      /** brands/<brand>/mascot/mascot.js draws the character (poses fly/land are used when it has them). */
+      brand: z.string().regex(/^[a-z0-9-]+$/).default('ingenio-empresario-v2b'),
+      intro: z
+        .object({
+          enabled: z.boolean().default(true),
+          variant: overlayVariant('intro'),
+          /** On screen from 0 s; the bubble is fully readable by ~0.8 s and stays until the exit. */
+          duration_s: z.number().min(1.5).max(5).default(3),
+        })
+        .default({}),
+      mid: z
+        .object({
+          enabled: z.boolean().default(true),
+          variant: overlayVariant('mid'),
+          duration_s: z.number().min(1.5).max(5).default(2.6),
+          /** Shorter clips get no mid-clip appearance. */
+          min_clip_s: z.number().min(5).default(18),
+          texts: overlayTexts({
+            es: ['¿Tú qué harías? Te leo en [comentarios]', '¿Sí o no? [Coméntalo]', '¿Lo sabías? Comenta [SÍ o NO]'],
+            en: ['What would you do? Tell me [below]', 'Yes or no? [Comment] below', 'Did you know? Comment [YES or NO]'],
+          }),
+        })
+        .default({}),
+      outro: z
+        .object({
+          enabled: z.boolean().default(true),
+          variant: overlayVariant('outro'),
+          /** Stays until the clip ends. */
+          duration_s: z.number().min(1.5).max(5).default(3),
+          texts: overlayTexts({
+            es: ['Sigue para más [ideas que dan dinero]', '[Guárdalo] para cuando lo necesites', '[Comenta] qué harías tú'],
+            en: ['Follow for more [ideas that make money]', '[Save this] for later', '[Comment] what you would do'],
+          }),
+        })
+        .default({}),
+    })
+    .default({}),
+  /**
+   * Mascot intro (src/mascot_intro.ts): a 1.5-3 s pre-roll before the clip. The mascot flies in
+   * next to the clip's topic in big text (on screen from the first frame), lands, then the reel
+   * hands over to the clip with a quick transition; the clip starts duration - transition_s later.
+   * Off by default; per-clip switches count only with `per_clip`. When it's on, the
+   * overlay intro at second 0 (`overlays.intro`) is skipped so the mascot doesn't open twice.
+   */
+  mascot_intro: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Honour a clip's own on/off (clips.json `mascotIntro.enabled`); false (default) = `enabled` decides for every clip. */
+      per_clip: z.boolean().default(false),
+      /** The first of these brands with a mascot draws it (colours/font from brands/<brand>/tokens.json when present). */
+      brands: z.array(z.string().regex(/^[a-z0-9-]+$/)).min(1).default(['ingenio-empresario-v3', 'ingenio-empresario-v2b']),
+      /** Whole intro, transition included. */
+      duration_s: z.number().min(1.5).max(3).default(2),
+      /**
+       * The pose the mascot holds while presenting the topic (after it lands), by name from the
+       * brand's mascot.js POSES. Missing in the mascot: talk, then point, then idle.
+       */
+      pose: z.string().regex(/^[a-z0-9_-]+$/).default('talk'),
+      /**
+       * punchslide (default): the intro punches in and is pushed off to the left by the clip, with a
+       * whip blur, a white flash and a whoosh. whipup: the same, upwards. flashzoom: zoom through a
+       * flash. The others are soft ffmpeg xfades (circleopen: the clip opens in a circle).
+       */
+      transition: z.enum(INTRO_TRANSITIONS).default('punchslide'),
+      transition_s: z.number().min(0.1).max(0.8).default(0.3),
+      /** Behind mascot and text: the clip's first frame blurred and darkened, or the brand colour. */
+      background: z.enum(['frame', 'brand']).default('frame'),
+      /**
+       * A short "ding" when the mascot lands (and a whoosh on the punchy hand-overs); none = silent.
+       * The music bed (if any) plays under the intro either way.
+       */
+      sound: z.enum(['ding', 'none']).default('ding'),
+      /** sticker (default: the silent pre-roll above) | narrated (the mascot speaks the hook + context; `narrated` below). Each clip can pick its own. */
+      style: z.enum(INTRO_STYLES).default('sticker'),
+      /**
+       * The narrated intro (src/narrated_intro.ts): the explainer-reel look (page, caption building
+       * word by word, big words, a card, the mascot narrating), voiced by ElevenLabs. Its length is the
+       * voice's (aim 4-7 s); `duration_s` and `pose` above are for the sticker only.
+       */
+      narrated: z
+        .object({
+          /** The first of these brands with a mascot narrates (the reels' anime mascot first). */
+          brands: z.array(z.string().regex(/^[a-z0-9-]+$/)).min(1).default(['ingenio-empresario-anime', 'ingenio-empresario-v2b']),
+          /**
+           * Voice when the brand has none of its own (brands/<brand>/mascot/voice.json, set from the review UI)
+           * and `voices` has none for the clip's language: ElevenLabs "Raquel", young and bright, Spain Spanish (es-ES).
+           */
+          voice: TtsSchema.default({ engine: 'elevenlabs', voice: '1eHrpOW5l98cxiSRjbzJ', speed: 1.1, stability: 0.45, style: '0.35' }),
+          /** Voice per clip language (whisper's code, "en"), over `voice`: English keeps ElevenLabs "Jessica". */
+          voices: z
+            .record(z.string().regex(/^[a-z]{2}$/), TtsSchema)
+            .default({ en: { engine: 'elevenlabs', voice: 'cgSgspJ2msm6clMCkdW9', speed: 1.1, stability: 0.45, style: '0.35' } }),
+          /** Silence after the voice before the hand-over starts, so it never runs into the speaker. */
+          gap_s: z.number().min(0).max(0.6).default(0.15),
+          /** Poses (mascot POSES names) for the hook line, the context line(s) and the hand-over. */
+          poses: z
+            .object({ hook: z.string().default('hook'), context: z.string().default('present'), handover: z.string().default('point') })
+            .default({}),
+          /**
+           * The cartoon in the page's empty middle while no card is up (src/intro_illustration.ts):
+           * auto (default) = picked from the title's words (crops -> tree, real estate -> house,
+           * growth -> chart, else money); a kind forces it; none = the empty page. Each clip can pick its own.
+           */
+          illustration: z.enum(ILLUSTRATION_CHOICES).default('auto'),
+        })
+        .default({}),
+    })
+    .default({}),
+  /**
+   * Animated intro over the speaker (src/intro_anim.ts), from frame 0 with no delay: the first
+   * spoken line as kinetic text (numbers, money and places stressed), a punch-in on the video and
+   * the project's mandatory items (mentions, YouTube channel). Normal captions start where it ends.
+   * Off by default ('none'); each clip can pick a preset in the review UI.
+   */
+  intro_anim: z
+    .object({
+      preset: z.enum(['none', ...INTRO_ANIM_PRESETS]).default('none'),
+      /** Length bounds; the intro ends at the first sentence end inside them. */
+      min_s: z.number().min(1).max(4).default(1),
+      max_s: z.number().min(1).max(4).default(4),
+      /** A fixed length instead of the first sentence end (null = auto). */
+      duration_s: z.number().min(1).max(4).nullable().default(null),
+      /** Punch-in on the video at frame 0 and on stressed words (1 = none). */
+      zoom: z.number().min(1).max(1.5).default(1.15),
+      /** Show the project's mentions and YouTube channel during the intro. */
+      items: z.boolean().default(true),
     })
     .default({}),
   whisper: z

@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import Table from 'cli-table3';
 import type { Capabilities } from './capabilities.js';
+import type { Health } from './health.js';
 import type { VideoEntry } from './catalog.js';
 import type { StageRecords } from './pipeline.js';
 import type { Stage } from './status.js';
@@ -73,4 +74,22 @@ export function printStageSummary(records: StageRecords, stages: Stage[], durati
 
 export function printWarnings(warnings: string[]): void {
   for (const w of warnings) console.log(chalk.yellow(`warning: ${w}`));
+}
+
+/** The install check: Required / Optional tools / Optional features, a fix under each gap, then the verdict. */
+export function printHealth(h: Health): void {
+  const line = (x: { name: string; ok: boolean; detail: string; fix: string | null }, optional: boolean) => {
+    console.log(`  ${x.ok ? ok(x.name) : optional ? `${chalk.yellow('✗')} ${x.name}` : bad(x.name)} ${chalk.dim(x.detail)}`);
+    if (x.fix) console.log(`      ${chalk.cyan('fix:')} ${x.fix}`);
+  };
+  const group = (title: string, items: Array<{ name: string; ok: boolean; detail: string; fix: string | null }>, optional: boolean) => {
+    console.log(chalk.bold(title));
+    for (const x of items) line(x, optional);
+    console.log();
+  };
+  group('Required', h.tools.filter((t) => t.required), false);
+  group('Optional tools', h.tools.filter((t) => !t.required), true);
+  group('Optional features', h.features, true);
+  const missing = h.tools.filter((t) => t.required && !t.ok).length;
+  console.log(missing ? chalk.red.bold(`${missing} required item(s) missing`) : chalk.green.bold('Ready to clip'));
 }

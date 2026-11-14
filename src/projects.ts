@@ -19,8 +19,10 @@ export interface Project {
 export interface ProjectSettings {
   /** Hashtags added to every upload (without #). */
   hashtags: string[];
-  /** Accounts mentioned on every upload (without @), for {mentions}. */
+  /** Accounts mentioned on every upload (without @), for {mentions}; also shown in the clip intro (src/intro_anim.ts). */
   mentions: string[];
+  /** The project's YouTube channel handle (without @), shown in the clip intro; '' = none. */
+  youtubeChannel: string;
   /** The one idea every title expresses (a note for whoever writes the variations). */
   titleConcept: string;
   /** Wordings of that idea; clips take them in turn as {variant}. Empty: {variant} is the clip title. */
@@ -32,6 +34,13 @@ export interface ProjectSettings {
   tiktokCaption: string;
   /** Music bed level for this project's clips, in dB on top of the profile (each clip can add its own). */
   musicLevelDb: number;
+  /** Card layout (horizontal videos): name under the video, e.g. the influencer ("Eric Ponce"); empty = no brand line. */
+  brandName: string;
+  brandIcon: 'youtube' | 'none';
+  /** Banner above the video: a template ({title}, {project}, {brand}); each clip can override it. */
+  bannerText: string;
+  /** Colour of the highlighted banner words ([brackets] or the first amount), #RRGGBB. */
+  bannerColor: string;
   /**
    * Named interest presets: each finds its own clip set per video (computed without rendering).
    * The active one also drives Process, and its weights are mirrored in `interests`.
@@ -51,6 +60,7 @@ export interface InterestPreset {
 export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   hashtags: [],
   mentions: [],
+  youtubeChannel: '',
   titleConcept: '',
   titleVariants: [],
   exportName: '{n}- {variant}',
@@ -58,6 +68,10 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   youtubeDescription: '{description}\n\n{hashtags}',
   tiktokCaption: '{title} {hashtags}',
   musicLevelDb: 0,
+  brandName: '',
+  brandIcon: 'youtube',
+  bannerText: '{title}',
+  bannerColor: '#FFD400',
   presets: [{ id: 'default', name: 'Default', interests: DEFAULT_INTERESTS }],
   activePreset: 'default',
   interests: DEFAULT_INTERESTS,
@@ -111,6 +125,16 @@ const PLACEHOLDERS = ['title', 'variant', 'n', 'description', 'hashtags', 'menti
 /** Placeholders a title variation may use itself (e.g. "Menciona a {mentions}…"). */
 const VARIANT_PLACEHOLDERS = ['mentions', 'hashtags', 'project'];
 
+/** Placeholders the card banner may use. */
+const BANNER_PLACEHOLDERS = ['title', 'project', 'brand'];
+
+/** The banner text for a clip: its own override, else the project template filled in. */
+export function bannerFor(s: Pick<ProjectSettings, 'bannerText' | 'brandName'>, clip: { title: string; banner?: string }, project: string | null): string {
+  if (clip.banner !== undefined) return clip.banner;
+  const values: Record<string, string> = { title: clip.title, project: project ?? '', brand: s.brandName };
+  return s.bannerText.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m).replace(/\s+/g, ' ').trim();
+}
+
 function checkPlaceholders(key: string, v: string, allowed: string[]): void {
   const unknown = [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).filter((n) => !allowed.includes(n));
   if (unknown.length) throw new Error(`${key}: unknown placeholder {${unknown[0]}} (use ${allowed.map((n) => `{${n}}`).join(', ')})`);
@@ -139,6 +163,13 @@ export function updateProjectSettings(id: string, patch: Record<string, unknown>
     const bad = list.find((t) => !/^[\w.]{1,30}$/.test(t));
     if (bad) throw new Error(`mentions: "@${bad}" is not a valid handle (letters, numbers, _ and . only)`);
     next.mentions = list.slice(0, 10);
+  }
+  if (patch.youtubeChannel !== undefined) {
+    // "@Handle", "youtube.com/@Handle" or "Handle"; stored without the @. YouTube handles: 3-30 letters, numbers, _ - .
+    if (typeof patch.youtubeChannel !== 'string' || patch.youtubeChannel.length > 200) throw new Error('youtubeChannel must be text');
+    const handle = patch.youtubeChannel.trim().replace(/^(https?:\/\/)?(www\.|m\.)?youtube\.com\//i, '').replace(/[/?#].*$/, '').replace(/^@+/, '');
+    if (handle && !/^[\w.-]{3,30}$/.test(handle)) throw new Error(`youtubeChannel: "@${handle}" is not a valid YouTube handle (3-30 letters, numbers, _ - . only)`);
+    next.youtubeChannel = handle;
   }
   if (patch.titleConcept !== undefined) {
     if (typeof patch.titleConcept !== 'string' || patch.titleConcept.length > 300) throw new Error('titleConcept must be text (max 300 chars)');
@@ -193,6 +224,23 @@ export function updateProjectSettings(id: string, patch: Record<string, unknown>
     next.presets = presets;
     next.activePreset = activePreset;
     delete next.interests;
+  }
+  if (patch.brandName !== undefined) {
+    if (typeof patch.brandName !== 'string' || patch.brandName.trim().length > 40) throw new Error('brandName must be text (max 40 chars)');
+    next.brandName = patch.brandName.trim();
+  }
+  if (patch.brandIcon !== undefined) {
+    if (patch.brandIcon !== 'youtube' && patch.brandIcon !== 'none') throw new Error('brandIcon must be "youtube" or "none"');
+    next.brandIcon = patch.brandIcon;
+  }
+  if (patch.bannerText !== undefined) {
+    if (typeof patch.bannerText !== 'string' || patch.bannerText.length > 200) throw new Error('bannerText must be text (max 200 chars)');
+    checkPlaceholders('bannerText', patch.bannerText, BANNER_PLACEHOLDERS);
+    next.bannerText = patch.bannerText.trim();
+  }
+  if (patch.bannerColor !== undefined) {
+    if (typeof patch.bannerColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(patch.bannerColor)) throw new Error('bannerColor must be a colour like #FFD400');
+    next.bannerColor = patch.bannerColor.toUpperCase();
   }
   if (patch.musicLevelDb !== undefined) {
     const v = Number(patch.musicLevelDb);

@@ -1,6 +1,7 @@
 import type { Profile } from './config.js';
 import { pickHighlights, scoreWords } from './highlight.js';
 import { OUT_H, OUT_W } from './reframe/base.js';
+import { CARD_STYLES, cardEvents, cardStyles, SPLIT, splitBannerBox, splitEvents, type CardGeometry, type CardText } from './layout.js';
 import type { Word } from './transcript.js';
 
 type CaptionConfig = Profile['captions'];
@@ -69,6 +70,29 @@ export interface CaptionInput {
    * `scale`, so they stay readable over full-frame B-roll.
    */
   emphasis?: { windows: Array<[number, number]>; scale: number };
+  /**
+   * Card layout: captions sit at the bottom of the video box, white with a black outline and no
+   * colour highlights; the banner and brand line are drawn for the whole clip.
+   */
+  card?: { box: CardGeometry; text: CardText; /** Split layout: banner on the seam, captions just above it. */ split?: boolean };
+  /**
+   * Clip-relative second the captions start at: words that start earlier are left out (the clip
+   * intro, src/intro_anim.ts, shows them), so there are never two captions at once.
+   */
+  from?: number;
+  /** A boxed headline on top of the frame for the whole clip, or its first `seconds` (full-frame layouts; the card has its banner). */
+  headline?: { text: string; seconds?: number };
+}
+
+/** The headline: big bold text in a dark box near the top, for the whole clip. */
+export const HEADLINE = { size: 76, marginV: 250, maxChars: 80 };
+
+/** The headline's Dialogue event: [brackets] in the highlight colour, wrapped; a shorter one fades out. */
+function headlineEvent(h: NonNullable<CaptionInput['headline']>, color: string, clipLen: number): string {
+  const white = '&H00FFFFFF&';
+  const txt = assText(h.text.slice(0, HEADLINE.maxChars)).replace(/\[([^\]]+)\]/g, `{\\c${color}}$1{\\c${white}}`).replace(/[[\]]/g, '');
+  const end = h.seconds === undefined ? clipLen : Math.min(clipLen, h.seconds);
+  return `Dialogue: 1,${assTime(0)},${assTime(end)},Headline,,0,0,0,,{\\q0${end < clipLen ? '\\fad(0,300)' : ''}}${txt}`;
 }
 
 export interface CaptionResult {
@@ -83,16 +107,15 @@ export interface CaptionResult {
  * pops slightly larger. One Dialogue event per spoken word keeps the pop in sync.
  */
 export function buildAss(input: CaptionInput, cfg: CaptionConfig): CaptionResult {
-  const words = input.words
-    .filter((w) => w.end > input.clipStart && w.start < input.clipEnd)
-    .map((w) => ({ ...w, start: Math.max(0, w.start - input.clipStart), end: Math.min(input.clipEnd, w.end) - input.clipStart }));
+  const from = input.from ?? -Infinity;
+  const keep = (w: Word) => w.end > input.clipStart && w.start < input.clipEnd && w.start - input.clipStart >= from;
+  const words = input.words.filter(keep).map((w) => ({ ...w, start: Math.max(0, w.start - input.clipStart), end: Math.min(input.clipEnd, w.end) - input.clipStart }));
   const clipLen = input.clipEnd - input.clipStart;
   const lines = groupLines(words, cfg.max_words_per_line);
-  const loud = input.loudnessDb
-    ? input.words.map((w, i) => ({ w, db: input.loudnessDb![i]! })).filter(({ w }) => w.end > input.clipStart && w.start < input.clipEnd).map((x) => x.db)
-    : undefined;
+  const loud = input.loudnessDb ? input.words.map((w, i) => ({ w, db: input.loudnessDb![i]! })).filter(({ w }) => keep(w)).map((x) => x.db) : undefined;
   const scores = scoreWords(words, input.freq, input.totalWords, input.keywords, loud);
-  const hi = pickHighlights(lines, scores, cfg.highlight_ratio);
+  // The card layout keeps captions plain white (the banner carries the colour).
+  const hi = input.card ? new Set<number>() : pickHighlights(lines, scores, cfg.highlight_ratio);
 
   const white = '&H00FFFFFF&';
   const color = assColor(cfg.highlight_color);
@@ -116,28 +139,47 @@ export function buildAss(input: CaptionInput, cfg: CaptionConfig): CaptionResult
       const to = k === idxs.length - 1 ? lineEnd : words[idxs[k + 1]!]!.start;
       if (to - from < 0.01) return;
       let text = idxs.map((j) => fmt(j, j === wi)).join(' ');
-      const big = input.emphasis?.windows.some(([a, b]) => from >= a - 0.01 && from < b);
+      const big = !input.card && input.emphasis?.windows.some(([a, b]) => from >= a - 0.01 && from < b);
       if (big) text = `{\\an5\\fs${Math.round(cfg.font_size * input.emphasis!.scale)}\\bord8}${text}`;
       events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,${text}`);
     });
   });
 
+  // Card captions: plain white, normal size, black outline, on the bottom edge of the video box.
+  const cs = CARD_STYLES.caption;
+  const defaultStyle = input.card
+    ? `Style: Default,${cs.font},${cs.size},${white},${white},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,${cs.outline},0,2,70,70,${OUT_H - captionBottom(input.card)},1`
+    : `Style: Default,${cfg.font},${cfg.font_size},${white},${white},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,6,2,2,70,70,${cfg.margin_v},1`;
   const ass = [
     '[Script Info]',
     'ScriptType: v4.00+',
     `PlayResX: ${OUT_W}`,
     `PlayResY: ${OUT_H}`,
-    'WrapStyle: 2',
+    // Smart wrapping for the multi-line banner; plain captions never wrap (2-3 words a line).
+    `WrapStyle: ${input.card ? 0 : 2}`,
     'ScaledBorderAndShadow: yes',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${cfg.font},${cfg.font_size},${white},${white},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,6,2,2,70,70,${cfg.margin_v},1`,
+    defaultStyle,
+    // Headline: opaque dark box (BorderStyle 3), top centre (Alignment 8).
+    ...(input.headline ? [`Style: Headline,${cfg.font},${HEADLINE.size},${white},${white},&H20101010&,&H20101010&,-1,0,0,0,100,100,0,0,3,18,0,8,90,90,${HEADLINE.marginV},1`] : []),
+    ...(input.card ? cardStyles() : []),
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ...events,
+    ...(input.headline ? [headlineEvent(input.headline, color, clipLen)] : []),
+    ...(input.card ? (input.card.split ? splitEvents(input.card.text, clipLen) : cardEvents(input.card.text, input.card.box, clipLen)) : []),
     '',
   ].join('\n');
   return { ass, lines: lines.length, highlighted: [...hi].map((i) => words[i]!.w) };
+}
+
+/** Where card captions end (baseline area): the video's bottom edge, or just above the split banner. */
+function captionBottom(card: NonNullable<CaptionInput['card']>): number {
+  const videoBottom = card.box.y + card.box.h - 36;
+  if (!card.split) return videoBottom;
+  const banner = splitBannerBox(card.text.banner);
+  return Math.min(videoBottom, SPLIT.captionBottom, banner ? banner.y - 18 : Infinity);
 }

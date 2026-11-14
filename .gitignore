@@ -21,3 +21,16 @@ projects.json
 # OAuth tokens for the connected YouTube / TikTok accounts.
 .secrets/
 *.log
+# SSH keys and certificates: never commit them.
+winkey
+winkey.pub
+*.pem
+*.ppk
+id_rsa*
+id_ed25519*
+# Windows folder metadata.
+Thumbs.db
+desktop.ini
+
+# The office: its brain (your clip data, insights, hooks) and state stay local.
+office/data/

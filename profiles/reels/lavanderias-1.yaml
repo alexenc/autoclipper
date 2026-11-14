@@ -1,0 +1,96 @@
+# Explainer reel script (src/reel.ts), rendered with: npm run clipper -- reel lavanderias-1
+# Hookmaster option 1 "Las cuentas" (hook_8cb0989d, recommended), sample reel – estilo instagram-De7Fjd3omfT – lavanderías.
+# Facts: 60-80k€, recovered in 4-5 years, someone has to open it every morning (clip_911546cc).
+# The script's visual cues were mapped by the developer to the card types the template has
+# (stat, bubble, phone, chat, checklist, timeline, comment); icons it lacks (washing machine,
+# calculator, hourglass, shutter, piggy bank) became the closest card or big words.
+#
+# Per line: text ([brackets] = orange key words), pose (the mascot's pose), optional big (bold
+# centred words), cards, keep (previous cards stay, new ones stack under), qmarks (loose "?"),
+# flash (short dark frame before the line).
+id: lavanderias-1
+language: es
+project: eric-ponce
+titles:
+  - Las cuentas reales de una [lavandería] con [60-80k€]
+  - Lo bueno y lo malo de montar una [lavandería] con [60-80k€]
+  - "Apunta: [lavandería], [60-80k€] y la recuperas en [4-5 años]"
+brand: ingenio-empresario-anime
+music: chilllofir-loop.ogg
+# voice: videos/voiceovers/lavanderias-1.wav   # a recorded voice-over: timings then come from whisper
+# A generated voice-over (src/tts.ts; key in .env: ELEVENLABS_API_KEY or GEMINI_API_KEY). `voice` wins if both are set.
+# tts: { engine: elevenlabs, voice: <voice_id>, speed: 1 }   # model default eleven_v4; word timings from ElevenLabs
+# tts: { engine: gemini, voice: Kore, style: "cercano y con energía" }   # model default gemini-3.8-flash-tts; whisper aligns it
+wpm: 170
+lines:
+  - text: …con [60 u 80.000 euros] te montas una [lavandería].
+    pose: surprised
+    cards:
+      - { type: stat, label: "// inversión inicial", value: "60-80k€", icon: euro, chart: bars, badge: LAVANDERÍA }
+  - text: Te enseño las [cuentas].
+    pose: point
+    big: "LAS [CUENTAS]"
+    keep: true
+  - text: Las del negocio que descubrió [Eric Ponce].
+    pose: hook
+    cards:
+      - { type: phone, label: "@ponceeric_", text: "LAVANDERÍA", screen: accent }
+  - text: Primero, pensarás que hace falta un [dineral].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "1 PRIMERO", label: "pensarás que", text: "hace falta un dineral" }
+  - text: Pero entre [60.000 y 80.000 euros] la tienes montada.
+    pose: point
+    keep: true
+    cards:
+      - { type: stat, label: "// la tienes montada con", value: "60-80k€", icon: euro, chart: spark }
+  - text: No hace falta ser [millonario].
+    pose: hook
+    big: "SIN SER [MILLONARIO]"
+  - text: Segundo, pensarás que tardas [media vida] en recuperarlo.
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "2 SEGUNDO", label: "pensarás que", text: "tardas media vida en recuperarlo" }
+  - text: Pero esa inversión se recupera en [4 o 5 años].
+    pose: fistpump
+    keep: true
+    cards:
+      - { type: stat, label: "// recuperas la inversión en", value: "4-5", unit: años, icon: calendar, chart: bars, badge: RETORNO }
+  - text: Tercero, pensarás que es dinero que [entra solo].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "3 TERCERO", label: "pensarás que", text: "es dinero que entra solo" }
+  - text: Pues [no].
+    pose: shock
+    big: "PUES [NO]."
+  - text: Alguien tiene que abrirla [cada mañana].
+    pose: surprised
+    cards:
+      - { type: timeline, label: "// alguien tiene que abrirla", items: [L, M, X, J, V, S, D], badge: CADA MAÑANA }
+  - text: Si no abre, [no factura].
+    pose: point
+    keep: true
+    cards:
+      - { type: phone, label: "// caja de hoy", text: "CERRADO", screen: dark }
+  - text: Es un [negocio], no una hucha.
+    pose: hook
+    big: "[NEGOCIO], NO HUCHA"
+    cards:
+      - type: checklist
+        label: "// las cuentas"
+        items: ["60.000-80.000 € para montarla", "La recuperas en 4-5 años", "Abrirla cada mañana"]
+  - text: Así que dime, ¿[madrugarías] cada día por recuperarla en 4 o 5 años?
+    pose: thinking
+    flash: true
+    cards:
+      - { type: comment, value: "SÍ NO", items: ["SÍ", "NO", "sí, sin dudar"] }
+  - text: Sí o no, en [comentarios].
+    pose: point
+    keep: true
+  - text: Porque si es que sí…
+    pose: celebrate
+    cards:
+      - { type: stat, label: "// inversión inicial", value: "60-80k€", icon: euro, chart: bars, badge: LAVANDERÍA }

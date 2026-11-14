@@ -2,7 +2,8 @@ import { detectFaces, extractDetFrames, extractGrayFrames, faceCenterX, frameDif
 import { loadSignal } from '../signals.js';
 import { findBinary } from '../tools.js';
 import { allWords, loadTranscript, splitUnits } from '../transcript.js';
-import { OUT_H, OUT_W, type CropPath, type Reframer } from './base.js';
+import type { VideoContext } from '../detectors/base.js';
+import { OUT_H, OUT_W, type ClipRange, type CropPath, type Reframer } from './base.js';
 
 const FPS_OUT = 30;
 const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
@@ -253,9 +254,10 @@ export interface Transition {
 }
 
 /** Crop keyframes (source px) from turns: hold each turn; switch instantly (or pan in "pan" mode). */
-export function buildCropPath(turns: Turn[], srcW: number, srcH: number, clipLen: number, cfg: FaceTrackConfig): { path: CropPath; transitions: Transition[] } {
-  const cw = Math.min(even((srcH * OUT_W) / OUT_H), even(srcW));
-  const ch = cw >= srcW ? even((srcW * OUT_H) / OUT_W) : even(srcH);
+export function buildCropPath(turns: Turn[], srcW: number, srcH: number, clipLen: number, cfg: FaceTrackConfig, aspect = OUT_W / OUT_H): { path: CropPath; transitions: Transition[] } {
+  // aspect = output width / height: 9:16 full frame by default, 1080:960 for the split layout's top half.
+  const cw = Math.min(even(srcH * aspect), even(srcW));
+  const ch = cw >= srcW ? even(srcW / aspect) : even(srcH);
   const clampX = (cx: number) => Math.round(Math.min(srcW - cw / 2, Math.max(cw / 2, cx)));
 
   const keyframes: Array<[number, number]> = [];
@@ -320,48 +322,58 @@ export function cropGraph(path: CropPath, transitions: Transition[], blurMax: nu
   return `[0:v]fps=${FPS_OUT},crop=${path.cropWidth}:${path.cropHeight}:x='${left}':y=${top},scale=${OUT_W}:${OUT_H}:flags=lanczos,setsar=1${blurs},format=yuv420p[v]`;
 }
 
+/**
+ * Who to frame over the clip: faces, lip and gesture activity, camera cuts and sentence starts
+ * turned into speaker turns, with the review UI's overrides applied. Shared by face_track (9:16
+ * crop) and split_face (the split layout's top half).
+ */
+export async function faceTurns(ctx: VideoContext, clip: ClipRange, ft: FaceTrackConfig) {
+  const ffmpeg = findBinary('ffmpeg');
+  if (!ffmpeg) throw new Error('face tracking: ffmpeg not found');
+  const len = clip.end - clip.start;
+
+  // Detection frames (320x240) + gray frames at up to motion_height for lip motion.
+  const det = await extractDetFrames(ffmpeg, ctx.proxyPath, clip.start, len, ft.fps);
+  const mh = even(Math.min(ft.motion_height, ctx.video.height));
+  const mw = even((mh * ctx.video.width) / ctx.video.height);
+  const gray = await extractGrayFrames(ffmpeg, ctx.proxyPath, clip.start, len, ft.fps, mw, mh);
+  const detections: Face[][] = [];
+  for (const f of det) detections.push(dropBelowFaces(await detectFaces(f, ft.threshold)));
+
+  // Camera cuts: scene_cuts events plus this clip's own whole-frame change peaks (either one can
+  // miss a cut; a missed cut leaves the crop where the last shot's speaker was).
+  const cuts = loadSignal(ctx.workDir, 'scene_cuts')?.timeline.events.map((e) => e.t - clip.start).filter((t) => t > 0 && t < len) ?? [];
+  const shotStarts = new Set<number>(cuts.map((c) => Math.round(c * ft.fps)));
+  const diffs = det.slice(1).map((f, i) => frameDiff(det[i]!, f));
+  for (const i of detectCuts(diffs)) if (![-1, 0, 1].some((k) => shotStarts.has(i + k))) shotStarts.add(i);
+
+  const hasPair = (i: number, linked: boolean) => linked && i > 0 && Boolean(gray[i] && gray[i - 1]);
+  const frames = linkTracks(
+    detections,
+    ft.fps,
+    shotStarts,
+    (i, f, linked) => (hasPair(i, linked) ? lipActivity(gray[i - 1]!, gray[i]!, mw, mh, f, ft.head_ratio) : 0),
+    (i, f, others, linked) => (ft.hand_weight > 0 && hasPair(i, linked) ? handActivity(gray[i - 1]!, gray[i]!, mw, mh, f, others, ft.head_ratio) : 0),
+  );
+
+  // Decision points: where someone starts a sentence/after a pause; else every second.
+  const transcript = loadTranscript(ctx.workDir);
+  const boundaries = transcript
+    ? splitUnits(allWords(transcript)).map((u) => u.start - clip.start).filter((t) => t > 0 && t < len)
+    : Array.from({ length: Math.floor(len) }, (_, i) => i + 1);
+
+  const autoTurns = speakerTurns(frames, boundaries, len, ft);
+  // Human overrides from the review UI (source time -> clip-relative) win over the automatic choice.
+  const overrides = (clip.framing ?? []).map((o) => ({ ...o, from: o.from - clip.start, to: o.to - clip.start }));
+  const turns = applyOverrides(autoTurns, overrides, frames, len);
+  return { turns, len, stats: { frames: det.length, framesWithFaces: detections.filter((d) => d.length).length, shots: shotStarts.size + 1, segments: boundaries.length + 1, turns: turns.length, overrides: overrides.length } };
+}
+
 export const faceTrack: Reframer = {
   name: 'face_track',
   async plan(ctx, clip, cfg) {
     const ft = faceTrackConfig(cfg.face_track);
-    const ffmpeg = findBinary('ffmpeg');
-    if (!ffmpeg) throw new Error('face_track: ffmpeg not found');
-    const len = clip.end - clip.start;
-
-    // Detection frames (320x240) + gray frames at up to motion_height for lip motion.
-    const det = await extractDetFrames(ffmpeg, ctx.proxyPath, clip.start, len, ft.fps);
-    const mh = even(Math.min(ft.motion_height, ctx.video.height));
-    const mw = even((mh * ctx.video.width) / ctx.video.height);
-    const gray = await extractGrayFrames(ffmpeg, ctx.proxyPath, clip.start, len, ft.fps, mw, mh);
-    const detections: Face[][] = [];
-    for (const f of det) detections.push(dropBelowFaces(await detectFaces(f, ft.threshold)));
-
-    // Camera cuts: scene_cuts events plus this clip's own whole-frame change peaks (either one can
-    // miss a cut; a missed cut leaves the crop where the last shot's speaker was).
-    const cuts = loadSignal(ctx.workDir, 'scene_cuts')?.timeline.events.map((e) => e.t - clip.start).filter((t) => t > 0 && t < len) ?? [];
-    const shotStarts = new Set<number>(cuts.map((c) => Math.round(c * ft.fps)));
-    const diffs = det.slice(1).map((f, i) => frameDiff(det[i]!, f));
-    for (const i of detectCuts(diffs)) if (![-1, 0, 1].some((k) => shotStarts.has(i + k))) shotStarts.add(i);
-
-    const hasPair = (i: number, linked: boolean) => linked && i > 0 && Boolean(gray[i] && gray[i - 1]);
-    const frames = linkTracks(
-      detections,
-      ft.fps,
-      shotStarts,
-      (i, f, linked) => (hasPair(i, linked) ? lipActivity(gray[i - 1]!, gray[i]!, mw, mh, f, ft.head_ratio) : 0),
-      (i, f, others, linked) => (ft.hand_weight > 0 && hasPair(i, linked) ? handActivity(gray[i - 1]!, gray[i]!, mw, mh, f, others, ft.head_ratio) : 0),
-    );
-
-    // Decision points: where someone starts a sentence/after a pause; else every second.
-    const transcript = loadTranscript(ctx.workDir);
-    const boundaries = transcript
-      ? splitUnits(allWords(transcript)).map((u) => u.start - clip.start).filter((t) => t > 0 && t < len)
-      : Array.from({ length: Math.floor(len) }, (_, i) => i + 1);
-
-    const autoTurns = speakerTurns(frames, boundaries, len, ft);
-    // Human overrides from the review UI (source time -> clip-relative) win over the automatic choice.
-    const overrides = (clip.framing ?? []).map((o) => ({ ...o, from: o.from - clip.start, to: o.to - clip.start }));
-    const turns = applyOverrides(autoTurns, overrides, frames, len);
+    const { turns, len, stats } = await faceTurns(ctx, clip, ft);
     const { path, transitions } = buildCropPath(turns, ctx.video.width, ctx.video.height, len, ft);
     return {
       kind: 'crop',
@@ -370,12 +382,7 @@ export const faceTrack: Reframer = {
       transitions,
       blurMax: ft.blur_max,
       stats: {
-        frames: det.length,
-        framesWithFaces: detections.filter((d) => d.length).length,
-        shots: shotStarts.size + 1,
-        segments: boundaries.length + 1,
-        turns: turns.length,
-        overrides: overrides.length,
+        ...stats,
         switches: path.keyframes.length > 1 ? (path.keyframes.length - 1) / 2 : 0,
       },
     };

@@ -1,0 +1,42 @@
+# Explainer reel script (src/reel.ts), edited in the review UI > Animations. CLI: npm run clipper -- reel en-el-lineal-puedes-encontrar-desde-15-euros-en
+id: en-el-lineal-puedes-encontrar-desde-15-euros-en
+language: es
+project: seedrocket
+titles:
+  - En el lineal puedes encontrar desde 15 euros En el…
+brand: ingenio-empresario-anime
+music: Relaxing_0.mp3
+musicDb: -20
+tts:
+  engine: elevenlabs
+  voice: onwK4e9ZLuTAKqWW03F9
+  speed: 1
+wpm: 170
+lines:
+  - text: Esta es la razon por la que los pistachos son tan caros
+    pose: surprised
+  - text: por qué es tan caro el pistacho?
+    pose: thinking
+  - text: Es tan caro por tres motivos Primero todo por el procesado Necesitas de 2 a 3 euros para procesarlo Porque
+    pose: point
+  - text: como lo veis en el árbol Es como una especie de uva quitarle lo que es la vaina que lo
+    pose: talk
+  - text: envuelta eso tenemos que hacer un procesado muy rápido y muy delicado,
+    pose: hook
+  - text: eso es como 2 o 3 euros del coste por kilo y luego porque el agricultor tiene la travesía del desierto,
+    pose: point
+  - text: tiene que estar 10 años metiendo dinero y tiempo para producir,
+    pose: point
+  - text: cuando empieza a producir es el año digamos 8 o 10 y ahí es donde él pues
+    pose: point
+  - text: dice ya que he estado esperando aquí tengo que recuperar la inversión,
+    pose: hook
+  - text: ¿Tú tambien plantarias pistachos? Te leo en [comentarios].
+    pose: cta
+    flash: true
+    cards:
+      - type: comment
+        value: SÍ NO
+        items:
+          - SÍ
+          - NO

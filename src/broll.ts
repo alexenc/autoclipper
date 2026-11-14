@@ -270,17 +270,19 @@ export function stockPath(file: string): string {
  * (one per insert, already trimmed with -ss/-t); each is fitted to 1080x1920, shifted to its
  * start time and shown only inside its window.
  */
-export function withBroll(graph: string, inserts: BrollInsert[], firstInput: number, outW: number, outH: number): string {
+export function withBroll(graph: string, inserts: BrollInsert[], firstInput: number, outW: number, outH: number, box?: { x: number; y: number; w: number; h: number }): string {
   if (!inserts.length) return graph;
   if (!/\[v\]$/.test(graph)) throw new Error('withBroll: filtergraph must end with [v]');
+  // Full frame, or (card layout) just the video box so the banner and brand stay on screen.
+  const { x, y, w, h } = box ?? { x: 0, y: 0, w: outW, h: outH };
   const parts = [graph.replace(/\[v\]$/, '[vb0]')];
   let cur = 'vb0';
   inserts.forEach((b, i) => {
     parts.push(
-      `[${firstInput + i}:v]fps=30,scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1,format=yuv420p,setpts=PTS-STARTPTS+${b.start}/TB[bs${i}]`,
+      `[${firstInput + i}:v]fps=30,scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=yuv420p,setpts=PTS-STARTPTS+${b.start}/TB[bs${i}]`,
     );
     const out = i === inserts.length - 1 ? 'v' : `vb${i + 1}`;
-    parts.push(`[${cur}][bs${i}]overlay=0:0:eof_action=pass:enable='between(t,${b.start},${b.end})'[${out}]`);
+    parts.push(`[${cur}][bs${i}]overlay=${x}:${y}:eof_action=pass:enable='between(t,${b.start},${b.end})'[${out}]`);
     cur = out;
   });
   return parts.join(';');

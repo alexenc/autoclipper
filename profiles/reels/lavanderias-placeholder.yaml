@@ -1,0 +1,67 @@
+# Explainer reel script (src/reel.ts). Render: npm run clipper -- reel profiles/reels/lavanderias-placeholder.yaml
+# PLACEHOLDER by the developer (2026-11-02): the hookmaster's option 1 wasn't in the brain yet.
+# Facts used, and only these: 60-80k€, recovered in 4-5 years, someone has to open it every morning (clip_911546cc).
+#
+# Per line: text ([brackets] = orange key words), pose (the mascot's pose name), optional big (bold
+# centred words), cards (UI mock-ups: stat, bubble, phone, chat, checklist, timeline, comment),
+# keep (previous cards stay and the new ones stack under them), qmarks (loose "?" marks),
+# flash (a short dark frame before the line, e.g. before the CTA).
+id: lavanderias-placeholder
+language: es
+project: eric-ponce
+# Exported as "{n}- <title>" (the project's titleVariants win when it has them). From hook_5ce36010 / hook_0d18e262.
+titles:
+  - Lo bueno y lo malo de montar una lavandería con 60-80k€
+  - "Apunta: lavandería, 60-80k€ y la recuperas en 4-5 años"
+brand: ingenio-empresario-anime
+music: chilllofir-loop.ogg
+# voice: videos/voiceovers/lavanderias-1.wav   # a recorded voice-over: timings then come from whisper
+wpm: 165
+lines:
+  - text: Montar una [lavandería] cuesta entre [60.000 y 80.000 euros].
+    pose: hook
+    big: "UNA [LAVANDERÍA]"
+    cards:
+      - { type: stat, label: "// inversión para abrir una lavandería", value: "60-80k€", icon: euro, chart: bars, badge: INVERSIÓN }
+  - text: Te cuento si de verdad [merece la pena].
+    pose: point
+    big: "¿MERECE LA [PENA]?"
+    cards:
+      - { type: phone, label: "lavandería", text: "¿Sí o no?", screen: accent }
+  - text: Primero, pensarás que es [demasiado dinero].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "1 PRIMERO", label: "pensarás que", text: "es demasiado dinero" }
+  - text: Pero esa inversión se recupera en [4 o 5 años].
+    pose: fistpump
+    keep: true
+    cards:
+      - { type: stat, label: "// recuperas la inversión en", value: "4-5", unit: años, icon: calendar, chart: spark, badge: RETORNO }
+  - text: Segundo, pensarás que es un negocio que [funciona solo].
+    pose: awkward
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "2 SEGUNDO", label: "pensarás que", text: "funciona solo" }
+  - text: Pero alguien tiene que [abrirla cada mañana].
+    pose: surprised
+    keep: true
+    cards:
+      - { type: timeline, label: "// alguien tiene que abrirla", items: [L, M, X, J, V, S, D], badge: CADA MAÑANA }
+  - text: Tercero, pensarás que entonces [no compensa].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "3 TERCERO", label: "pensarás que", text: "no compensa" }
+  - text: Haz la cuenta tú mismo.
+    pose: point
+    big: "HAZ LA [CUENTA]"
+    cards:
+      - type: checklist
+        label: "// la cuenta de una lavandería"
+        items: ["60.000-80.000 € para abrir", "La recuperas en 4-5 años", "Abrirla cada mañana"]
+  - text: ¿Tú la montarías? Comenta [SÍ] o [NO].
+    pose: wave
+    flash: true
+    cards:
+      - { type: comment, value: "SÍ", items: ["SÍ", "NO", "sí, sin dudar"] }

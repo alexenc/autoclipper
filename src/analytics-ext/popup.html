@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Clipper analytics</title>
+  <style>
+    [hidden] { display: none !important; } /* else .row's display:flex shows hidden rows */
+    body { font: 13px/1.4 system-ui, sans-serif; width: 340px; margin: 10px; color: #222; }
+    h1 { font-size: 14px; margin: 0 0 6px; }
+    .muted { color: #666; }
+    .row { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+    button { padding: 5px 10px; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .5; }
+    .warn { background: #fff4d6; border: 1px solid #e8c766; padding: 6px; margin: 6px 0; }
+    .err { background: #fde2e2; border: 1px solid #e59a9a; padding: 6px; margin: 6px 0; }
+    ul { padding-left: 16px; margin: 6px 0; max-height: 260px; overflow-y: auto; }
+    li { margin: 3px 0; }
+    .st { font-weight: 600; }
+    .note { color: #8a5a00; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Clipper analytics <span class="muted">(read-only)</span></h1>
+  <div id="where" class="muted"></div>
+  <div class="row">
+    <label>Max clips <input id="max" type="number" min="1" max="20" value="15" style="width: 4em"></label>
+    <span class="muted">(1-20; try 2 on the first run)</span>
+  </div>
+  <div class="row">
+    <label title="Also captures clips posted in the last 2 days. Their age is still written in metrics.json."><input id="ignore-age" type="checkbox"> Test: ignore the 2-day rule</label>
+  </div>
+  <div class="row">
+    <label title="Only after the stats link, the labelled button and the stats address all failed: click the 2nd of the 4 icon buttons at the right of the clip's row, if nothing there contradicts edit · stats · comments · …. The clip's notes say when it was used."><input id="allow-position" type="checkbox"> Allow 2nd-button fallback</label>
+  </div>
+  <div class="row">
+    <button id="run" disabled>Run</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="options">Options</button>
+    <button id="debug" hidden title="Saves what this Studio page is made of to Downloads/clipper-analytics/debug/, for the developer">Save debug sample</button>
+    <button id="show" hidden title="Outlines, for 10 s, the button a run would use in each visible row (green: link or label, orange: 2nd-button position). Clicks nothing.">Show the stats button</button>
+  </div>
+  <div id="shown" class="muted" hidden></div>
+  <div id="other-site" class="muted" hidden></div>
+  <div class="row" id="openers" hidden>
+    <button id="open-tiktok">Open TikTok Studio</button>
+    <button id="open-youtube">Open YouTube Studio</button>
+  </div>
+  <div id="today" class="muted" hidden></div>
+  <div class="row" id="next" hidden></div>
+  <div id="message"></div>
+  <div id="list" class="muted" hidden></div>
+  <div id="error" class="err" hidden></div>
+  <div id="server" class="warn" hidden></div>
+  <div id="downloads" class="warn" hidden></div>
+  <div id="debugsaved" class="warn" hidden></div>
+  <ul id="clips"></ul>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

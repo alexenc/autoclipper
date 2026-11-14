@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Clipper analytics (read-only)",
+  "version": "0.2.0",
+  "description": "Reads each clip's TikTok Studio / YouTube Studio stats and sends them to the local clipper office. Never posts, edits or deletes.",
+  "minimum_chrome_version": "111",
+  "permissions": ["tabs", "scripting", "storage", "downloads", "activeTab"],
+  "host_permissions": [
+    "https://studio.youtube.com/*",
+    "https://www.tiktok.com/tiktokstudio/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Clipper analytics" },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["https://studio.youtube.com/*", "https://www.tiktok.com/tiktokstudio/*"],
+      "js": ["hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://studio.youtube.com/*", "https://www.tiktok.com/tiktokstudio/*"],
+      "js": ["relay.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

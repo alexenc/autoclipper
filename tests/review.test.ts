@@ -6,6 +6,7 @@ import { mergeHumanEdits, type Clip } from '../src/boundaries.js';
 import { probeVideo, scanVideos } from '../src/catalog.js';
 import { resolveConfig } from '../src/config.js';
 import { RunLogger } from '../src/log.js';
+import { loadBrandVoice } from '../src/narrated_intro.js';
 import { PROFILES_DIR } from '../src/paths.js';
 import { acquireLock, buildContext, hasStaleLock, readClipsDoc, readLock, runPipeline, writeClipsDoc } from '../src/pipeline.js';
 import { Publisher } from '../src/publish/index.js';
@@ -105,14 +106,36 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
   const platform = fakePlatforms();
   const secretsDir = path.join(root, 'secrets');
   saveTokens('youtube', { accessToken: 'saved', refreshToken: 'r', expiresAt: Date.now() + 3600_000, scope: '', account: 'Test Channel', connectedAt: '' }, secretsDir);
+  const genericProfile = 'name: generic\ndetectors:\n  audio_energy: {weight: 1}\nboundaries: {mode: fixed, pre_s: 4, post_s: 4, min_len_s: 6, max_len_s: 20, top_n: 1}\ncaptions: {enabled: false}\n';
+  /** Fake ElevenLabs for the Animations studio: 0.4 s of silence per line, one timing per character; voices list. */
+  const ttsCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fakeTts = async (url: string, init: { body?: string }) => {
+    if (url.endsWith('/v1/voices')) {
+      const json = { voices: [{ voice_id: 'voice1', name: 'Narrador', category: 'premade', labels: { accent: 'spanish' }, preview_url: 'https://example.com/v.mp3' }] };
+      return { ok: true, status: 200, json: async () => json, text: async () => '' };
+    }
+    if (url.includes('/v1/shared-voices')) {
+      const json = { voices: [{ voice_id: 'libes1', name: 'Lucía', accent: 'peninsular', locale: 'es-ES', gender: 'female' }] };
+      return { ok: true, status: 200, json: async () => json, text: async () => '' };
+    }
+    const body = JSON.parse(init.body ?? '{}') as { text: string };
+    ttsCalls.push({ url, body });
+    const chars = [...body.text];
+    const alignment = { characters: chars, character_start_times_seconds: chars.map((_, i) => (i * 0.4) / chars.length), character_end_times_seconds: chars.map((_, i) => ((i + 1) * 0.4) / chars.length) };
+    return { ok: true, status: 200, json: async () => ({ audio_base64: Buffer.alloc(19200).toString('base64'), alignment }), text: async () => '' };
+  };
+
+  const viralityCalls: Array<{ mp4: string; platform: string; title: string }> = [];
+  let openViralityGate: () => void = () => {};
+  const viralityGate = new Promise<void>((r) => (openViralityGate = r));
+  /** Scores the fake Virality Predictor gives next (then 71). */
+  const viralityScores: number[] = [];
+  const editorInputs: Array<{ report: string; history: unknown[]; context: string }> = [];
 
   beforeAll(async () => {
     // A whisper-free profile so the API test is deterministic on a tone-only video.
     fs.mkdirSync(profilesDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(profilesDir, 'generic.yaml'),
-      'name: generic\ndetectors:\n  audio_energy: {weight: 1}\nboundaries: {mode: fixed, pre_s: 4, post_s: 4, min_len_s: 6, max_len_s: 20, top_n: 1}\ncaptions: {enabled: false}\n',
-    );
+    fs.writeFileSync(path.join(profilesDir, 'generic.yaml'), genericProfile);
     await makeSyntheticVideo(ffmpeg!, path.join(videosDir, 'beep.mp4'), { durationS: 40, beepAtS: 20 });
     const video = (await scanVideos({ videosDir, workDir, ffprobe: ffprobe! })).entries[0]!;
     videoId = video.videoId;
@@ -131,7 +154,23 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
       exportsDir: path.join(root, 'exports'),
       openFolder: (d) => opened.push(d),
       stockDir: path.join(root, 'stock'),
+      analyticsDir: path.join(root, 'analytics'),
+      analyticsTokenFile: path.join(root, 'analytics-upload-token.txt'),
       publisher: new Publisher({ fetchImpl: platform.fetchImpl, secretsDir, env: FAKE_ENV }),
+      reelsDir: path.join(root, 'reels'),
+      tts: { fetch: fakeTts, env: { ELEVENLABS_API_KEY: 'test-key' } },
+      // Fake Virality Predictor: scores once the test opens the gate.
+      virality: async (mp4, platform, title) => {
+        viralityCalls.push({ mp4, platform, title });
+        await viralityGate;
+        const score = viralityScores.shift() ?? 71;
+        return { score, report: `## Virality Score: ${score}/100\n**Platform:** TikTok` };
+      },
+      // Fake optimize editor: retitles the clip each round.
+      optimizeEditor: async (input) => {
+        editorInputs.push(input);
+        return { reasoning: 'stronger title', start: null, end: null, reframe: null, title: `Round ${editorInputs.length} title`, headline: null, banner: null, introEnabled: null, introText: null, introContext: null, hookText: null, ctaText: null, captions: null, broll: null, brollHook: null };
+      },
       // Fake YouTube: "downloads" a copy of the test video once the test releases it.
       downloader: async ({ url, videosDir: dir, onProgress }) => {
         const id = new URL(url).searchParams.get('v')!;
@@ -180,6 +219,30 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect(source.status).toBe(200);
   });
 
+  it('reports install health without probing tools', async () => {
+    const h = await call('GET', '/api/health');
+    expect(h.status).toBe(200);
+    expect(h.body).toMatchObject({ ok: expect.any(Boolean), tools: expect.any(Array), features: expect.any(Array) });
+    expect(h.body.tools.find((t: any) => t.name === 'ffmpeg')).toMatchObject({ ok: true, required: true, fix: null });
+  });
+
+  it('refuses writes from other websites, keeps reads and its own page working', async () => {
+    // A side-effect-free write: refused (403) before routing, or a normal 404 once it gets through.
+    const write = (headers: Record<string, string>) =>
+      fetch(`${base}/api/exports/open`, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...headers }, body: '{"name":"../.."}' });
+    const evil = await write({ Origin: 'https://evil.example' });
+    expect(evil.status).toBe(403);
+    expect(((await evil.json()) as { error: string }).error).toBe('cross-site request refused');
+    expect((await write({ Origin: 'http://127.0.0.1:1' })).status).toBe(403); // another local port
+    expect((await write({ 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    expect((await write({ Origin: base })).status).toBe(404);
+    expect((await write({ Origin: base.replace('127.0.0.1', 'localhost') })).status).toBe(404);
+    expect((await write({ 'Sec-Fetch-Site': 'same-origin' })).status).toBe(404);
+    expect((await write({})).status).toBe(404); // no browser headers: CLI / Node callers
+    const read = await fetch(`${base}/api/videos`, { headers: { Origin: 'https://evil.example' } });
+    expect(read.status).toBe(200);
+  });
+
   it('approves, edits, logs feedback, and validates input', async () => {
     const dir = path.join(workDir, videoId);
     const ok = await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { status: 'approved', title: 'Beep!' });
@@ -224,6 +287,107 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     const clips = await call('GET', `/api/videos/${videoId}/clips`);
     expect(clips.body.clips[0].stale).toBe(false);
   }, 60_000);
+
+  it('headline: validated, marks the clip stale, drawn by the next render and recorded with it', async () => {
+    const dir = path.join(workDir, videoId);
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { headline: 'x'.repeat(81) })).status).toBe(400);
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { headline: '  Un millón en [un año]  ' })).status).toBe(200);
+    const find = async () => (await call('GET', `/api/videos/${videoId}/clips`)).body.clips.find((c: { id: string }) => c.id === clipId);
+    let c = await find();
+    expect(c.headline.text).toBe('Un millón en [un año]');
+    if (!c.headline.shown) return; // this profile's layout is the card: the banner is the headline
+    expect(c.stale).toBe(true);
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/render`)).status).toBe(202);
+    expect((await waitJob()).state).toBe('done');
+    expect(fs.readFileSync(path.join(dir, 'captions', `${clipId}.ass`), 'utf8')).toContain('Headline,,0,0,0,,{\\q0}Un millón en');
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'clips', `${clipId}.meta.json`), 'utf8')).headline).toBe('Un millón en [un año]');
+    c = await find();
+    expect(c.stale).toBe(false);
+    // Removed: stale again, the next render drops it.
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { headline: null })).status).toBe(200);
+    expect((await find()).stale).toBe(true);
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/render`)).status).toBe(202);
+    expect((await waitJob()).state).toBe('done');
+    expect((await find()).headline.text).toBeNull();
+  }, 60_000);
+
+  it('virality score: validated, scored in the background without blocking edits, saved per render', async () => {
+    const dir = path.join(workDir, videoId);
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/virality`, { platform: 'myspace' })).status).toBe(400);
+    expect((await call('POST', `/api/videos/${videoId}/clips/c999/virality`, {})).status).toBe(404);
+    expect((await call('GET', `/api/videos/${videoId}/clips/${clipId}/virality`)).status).toBe(404);
+    const started = await call('POST', `/api/videos/${videoId}/clips/${clipId}/virality`, { platform: 'shorts' });
+    expect(started.status).toBe(202);
+    expect(started.body.kind).toBe('virality');
+    // While it scores: a second request for the clip is refused, editing the clip is not.
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/virality`, {})).status).toBe(409);
+    const title = readClipsDoc(dir).clips[0]!.title;
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { title })).status).toBe(200);
+    openViralityGate();
+    const job = await waitJob();
+    expect(job.state).toBe('done');
+    expect(job.label).toBe('71/100');
+    expect(viralityCalls).toEqual([{ mp4: path.join(dir, 'clips', `${clipId}.mp4`), platform: 'shorts', title }]);
+    const clip = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips.find((c: { id: string }) => c.id === clipId);
+    expect(clip.virality).toMatchObject({ score: 71, platform: 'shorts', stale: false });
+    expect((await call('GET', `/api/videos/${videoId}/clips/${clipId}/virality`)).body.report).toMatch(/71\/100/);
+    // A newer render makes the score stale.
+    const mp4 = path.join(dir, 'clips', `${clipId}.mp4`);
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(mp4, later, later);
+    const again = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips.find((c: { id: string }) => c.id === clipId);
+    expect(again.virality.stale).toBe(true);
+  }, 30_000);
+
+  it('optimize: scores, edits, re-renders until two scores reach the target; keeps the best version', async () => {
+    const dir = path.join(workDir, videoId);
+    const clip0 = readClipsDoc(dir).clips.find((c) => c.id === clipId)!;
+    expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/optimize`, {})).status).toBe(409); // no transcript yet
+    const tFile = path.join(dir, 'transcript.json');
+    const word = (w: string, s: number) => ({ w, start: s, end: s + 0.8, p: 1 });
+    const words = Array.from({ length: 40 }, (_, i) => word(i % 4 === 3 ? 'fin.' : 'palabra', i));
+    fs.writeFileSync(tFile, JSON.stringify({ language: 'es', model: 'test', durationS: 40, segments: [{ start: 0, end: 40, text: '', words }] }));
+    try {
+      expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/optimize`, { target: 101 })).status).toBe(400);
+      // Run 1: 60 → edit → 92, confirmed 93: reached.
+      viralityScores.push(60, 92, 93);
+      const started = await call('POST', `/api/videos/${videoId}/clips/${clipId}/optimize`, { platform: 'tiktok' });
+      expect(started.status).toBe(202);
+      expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { title: 'mine' })).status).toBe(409);
+      expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/virality`, {})).status).toBe(409);
+      let job = await waitJob();
+      expect(job.kind).toBe('optimize');
+      expect(job.state).toBe('done');
+      expect(job.label).toBe('reached · best 92/100 (round 2)');
+      expect(editorInputs).toHaveLength(1);
+      expect(editorInputs[0]!.report).toMatch(/60\/100/);
+      expect(editorInputs[0]!.context).toMatch(/▶ \[/);
+      let clips = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips;
+      let c = clips.find((x: { id: string }) => x.id === clipId);
+      expect(c.title).toBe('Round 1 title');
+      expect(c.virality).toMatchObject({ score: 93, stale: false });
+      expect(c.optimize).toMatchObject({ running: false, outcome: 'reached', best: { round: 2, score: 92 } });
+      expect(c.optimize.rounds.map((r: { score: number }) => r.score)).toEqual([60, 92]);
+
+      // Run 2, one edit round: 80 → edit → 50, out of rounds: round 1's settings come back.
+      viralityScores.push(80, 50);
+      expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/optimize`, { rounds: 1 })).status).toBe(202);
+      job = await waitJob();
+      expect(job.label).toBe('out of rounds · best 80/100 (round 1)');
+      const log = (await call('GET', `/api/videos/${videoId}/clips/${clipId}/optimize`)).body;
+      expect(log).toMatchObject({ outcome: 'out of rounds', restored: 1, best: { round: 1, score: 80 } });
+      clips = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips;
+      c = clips.find((x: { id: string }) => x.id === clipId);
+      expect(c.title).toBe('Round 1 title');
+      expect(c.stale).toBe(false);
+      expect(c.virality.score).toBe(80);
+      const fb = fs.readFileSync(path.join(dir, 'feedback.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.action === 'optimize');
+      expect(fb.map((r) => r.outcome)).toEqual(['reached', 'out of rounds']);
+    } finally {
+      fs.rmSync(tFile, { force: true });
+      await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { title: clip0.title });
+    }
+  }, 120_000);
 
   it('switching a clip to face_track marks it stale and re-renders it as a 9:16 crop', async () => {
     const dir = path.join(workDir, videoId);
@@ -355,6 +519,252 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].effective.broll).toBe(false);
   });
 
+  it('mascot overlays: off for every clip by default, even one switched on earlier', async () => {
+    const url = `/api/videos/${videoId}/clips/${clipId}`;
+    expect((await call('PATCH', url, { overlays: { enabled: true }, mascotIntro: { enabled: true } })).status).toBe(200);
+    const c = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(c.overlays).toMatchObject({ enabled: false, planned: [] });
+    expect(c.mascotIntro).toMatchObject({ enabled: false, planned: null });
+    expect((await call('PATCH', url, { overlays: null, mascotIntro: null })).status).toBe(200);
+  });
+
+  it('mascot overlays (profile per_clip on): per-clip picks validated, stale when switched on, previewed without touching the clip', async () => {
+    // The engine is kept for later: a profile with per_clip lets each clip switch them again.
+    fs.writeFileSync(path.join(profilesDir, 'generic.yaml'), `${genericProfile}overlays: {per_clip: true}\nmascot_intro: {per_clip: true}\n`);
+    const url = `/api/videos/${videoId}/clips/${clipId}`;
+    const before = await call('GET', `/api/videos/${videoId}/clips`);
+    const c0 = before.body.clips[0];
+    expect(c0.overlays).toMatchObject({ enabled: false, choice: { intro: 'profile', mid: 'profile', outro: 'profile' }, rendered: [], planned: [] });
+    expect(before.body.overlayVariants.intro.map((v: { name: string }) => v.name)).toEqual(['cometa', 'meteoro', 'espiral', 'rebote']);
+    const wasStale = c0.stale; // (earlier tests may have left it stale)
+    for (const bad of [{ intro: 'nope' }, { enabled: 'yes' }, { ctaText: 'x'.repeat(121) }, { colour: 'red' }, ['intro']]) {
+      expect((await call('PATCH', url, { overlays: bad })).status).toBe(400);
+    }
+    expect((await call('PATCH', url, { overlays: { enabled: true, intro: 'meteoro', hookText: 'Así suena un [pitido]' } })).status).toBe(200);
+    const on = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(on.stale).toBe(true);
+    expect(on.overlays.planned[0]).toMatchObject({ moment: 'intro', variant: 'meteoro', text: 'Así suena un [pitido]', at: 0 });
+    const prev = await call('POST', `${url}/overlay-preview`, { moment: 'intro', variant: 'espiral' });
+    expect(prev.status).toBe(200);
+    expect(prev.body.spec).toMatchObject({ moment: 'intro', variant: 'espiral' });
+    expect((await fetch(base + prev.body.url, { method: 'HEAD' })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.overlays).toEqual({ enabled: true, intro: 'meteoro', hookText: 'Así suena un [pitido]' });
+    expect((await call('POST', `${url}/overlay-preview`, { moment: 'mid' })).status).toBe(400); // clip too short
+    // Re-render burns them in (the clip is too short for the mid one) and records them.
+    expect((await call('POST', `${url}/render`)).status).toBe(202);
+    expect((await waitJob()).state).toBe('done');
+    const done = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(done.overlays.rendered.map((r: { moment: string; variant: string }) => `${r.moment}:${r.variant}`)).toEqual(['intro:meteoro', expect.stringMatching(/^outro:/)]);
+    expect(done.stale).toBe(false);
+    // null clears a key, then everything; the render (with overlays) is then out of date.
+    expect((await call('PATCH', url, { overlays: { hookText: null } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.overlays).toEqual({ enabled: true, intro: 'meteoro' });
+    expect((await call('PATCH', url, { overlays: null })).status).toBe(200);
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].stale).toBe(true);
+    expect(wasStale).toBeTypeOf('boolean');
+  }, 60_000);
+
+  it('mascot intro: switched per clip with its own text, previewed, rendered in front with the playhead lead', async () => {
+    const url = `/api/videos/${videoId}/clips/${clipId}`;
+    const c0 = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(c0.mascotIntro).toMatchObject({ enabled: false, available: true, brand: 'ingenio-empresario-v2b', text: null, rendered: null, planned: null });
+    for (const bad of [{ enabled: 'yes' }, { text: 'x'.repeat(121) }, { colour: 'red' }, ['enabled'], { transition: 'spin' }]) {
+      expect((await call('PATCH', url, { mascotIntro: bad })).status).toBe(400);
+    }
+    const list = (await call('GET', `/api/videos/${videoId}/clips`)).body;
+    expect(list.introTransitions[0]).toMatchObject({ name: 'punchslide' });
+    expect(list.defaults.mascotIntro).toMatchObject({ transition: 'punchslide', perClip: true });
+    expect((await call('PATCH', url, { mascotIntro: { enabled: true, text: 'Cuánto cuesta una [lavandería]', transition: 'whipup' } })).status).toBe(200);
+    const on = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(on.stale).toBe(true);
+    expect(on.mascotIntro).toMatchObject({ own: true, transition: 'whipup' });
+    expect(on.mascotIntro.planned).toMatchObject({ text: 'Cuánto cuesta una [lavandería]', transition: 'whipup' });
+    expect((await call('PATCH', url, { mascotIntro: { transition: null } })).status).toBe(200);
+    const prev = await call('POST', `${url}/intro-preview`, { text: 'Otro [tema]', transition: 'flashzoom' });
+    expect(prev.status).toBe(200);
+    expect(prev.body.intro).toMatchObject({ text: 'Otro [tema]', transition: 'flashzoom' });
+    expect((await fetch(base + prev.body.url, { method: 'HEAD' })).status).toBe(200);
+    expect((await call('POST', `${url}/render`)).status).toBe(202);
+    expect((await waitJob()).state).toBe('done');
+    const done = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(done.mascotIntro.rendered).toMatchObject({ text: 'Cuánto cuesta una [lavandería]', lead: 1.7, transition: 'punchslide' });
+    expect(done.introLead).toBe(1.7);
+    expect(done.stale).toBe(false);
+    expect((await call('PATCH', url, { mascotIntro: { text: null } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.mascotIntro).toEqual({ enabled: true });
+    expect((await call('PATCH', url, { mascotIntro: null })).status).toBe(200);
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].stale).toBe(true);
+    fs.writeFileSync(path.join(profilesDir, 'generic.yaml'), genericProfile);
+  }, 90_000);
+
+  it('narrated mascot intro: look and context per clip, voice per mascot, previewed with sound, rendered with its real length', async () => {
+    fs.writeFileSync(path.join(profilesDir, 'generic.yaml'), `${genericProfile}mascot_intro: {per_clip: true, style: narrated}\n`);
+    const url = `/api/videos/${videoId}/clips/${clipId}`;
+    const c0 = (await call('GET', `/api/videos/${videoId}/clips`)).body;
+    expect(c0.defaults.mascotIntro.style).toBe('narrated');
+    expect(c0.clips[0].mascotIntro).toMatchObject({ effectiveStyle: 'narrated', style: null, context: null, available: true, brand: 'ingenio-empresario-anime' });
+    // No transcript on the beep video: the draft falls back to a stock line.
+    // The voice: the mascot's own once the human picked one (brands/<brand>/mascot/voice.json), else the profile's.
+    const brandVoice = loadBrandVoice('ingenio-empresario-anime');
+    expect(c0.clips[0].mascotIntro.script).toMatchObject({ context: ['Mira lo que viene.'], language: 'es', voice: { engine: 'elevenlabs', voice: brandVoice?.voice ?? '1eHrpOW5l98cxiSRjbzJ' } });
+    for (const bad of [{ style: 'cartoon' }, { context: 'a\nb\nc' }, { context: 'x'.repeat(401) }, { context: 3 }, { contextOff: 'yes' }]) {
+      expect((await call('PATCH', url, { mascotIntro: bad })).status).toBe(400);
+    }
+    expect((await call('PUT', '/api/brands/ingenio-empresario-anime/voice', { voice: { engine: 'elevenlabs', voice: 'bad id!' } })).status).toBe(400);
+    expect((await call('GET', '/api/brands/no-such-brand/voice')).status).toBe(404);
+    expect((await call('PATCH', url, { mascotIntro: { enabled: true, text: 'Cuánto cuesta una [lavandería]', context: ' Las [cuentas] y el [tiempo] \n\n' } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.mascotIntro).toEqual({ enabled: true, text: 'Cuánto cuesta una [lavandería]', context: 'Las [cuentas] y el [tiempo]' });
+    const on = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(on.stale).toBe(true);
+    expect(on.mascotIntro.planned).toMatchObject({ style: 'narrated', text: 'Cuánto cuesta una [lavandería]', context: ['Las [cuentas] y el [tiempo]'], transition: 'punchslide' });
+    const before = ttsCalls.length;
+    const prev = await call('POST', `${url}/intro-preview`, {});
+    expect(prev.status).toBe(200);
+    expect(prev.body.intro).toMatchObject({ style: 'narrated', transition: 'punchslide' });
+    expect(prev.body.intro.lead).toBeGreaterThan(0.4);
+    expect(ttsCalls.slice(before).map((c) => c.body.text)).toEqual(['Cuánto cuesta una LAVANDERÍA', 'Las CUENTAS y el TIEMPO']);
+    expect((await fetch(base + prev.body.url, { method: 'HEAD' })).status).toBe(200);
+    // The render reuses the lines the preview paid for, and records the intro's real length for the playhead.
+    expect((await call('POST', `${url}/render`)).status).toBe(202);
+    expect((await waitJob()).state).toBe('done');
+    expect(ttsCalls.length).toBe(before + 2);
+    const done = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(done.stale).toBe(false);
+    expect(done.introLead).toBe(prev.body.intro.lead);
+    expect(done.mascotIntro.renderedS).toBe(prev.body.intro.duration);
+    // Context off: the hook alone (its line is cached, nothing new spoken), shorter; the custom text is kept.
+    expect((await call('PATCH', url, { mascotIntro: { contextOff: true } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.mascotIntro).toMatchObject({ context: 'Las [cuentas] y el [tiempo]', contextOff: true });
+    const off = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(off).toMatchObject({ stale: true, mascotIntro: { contextOff: true, context: 'Las [cuentas] y el [tiempo]', script: { context: [], contextFrom: 'off' }, planned: { context: [] } } });
+    const prevOff = await call('POST', `${url}/intro-preview`, { contextOff: true });
+    expect(prevOff.status).toBe(200);
+    expect(ttsCalls.length).toBe(before + 2);
+    expect(prevOff.body.intro.duration).toBeLessThan(prev.body.intro.duration);
+    // The preview follows the UI's switch: on with a new text speaks only that line.
+    const prevOn = await call('POST', `${url}/intro-preview`, { contextOff: false, context: 'Otra [línea]' });
+    expect(prevOn.status).toBe(200);
+    expect(ttsCalls.slice(before + 2).map((c) => c.body.text)).toEqual(['Otra LÍNEA']);
+    // Back on: the kept custom text again; emptied: the draft.
+    expect((await call('PATCH', url, { mascotIntro: { contextOff: null } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.mascotIntro).toEqual({ enabled: true, text: 'Cuánto cuesta una [lavandería]', context: 'Las [cuentas] y el [tiempo]' });
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].mascotIntro).toMatchObject({ contextOff: false, script: { context: ['Las [cuentas] y el [tiempo]'], contextFrom: 'own' } });
+    expect((await call('PATCH', url, { mascotIntro: { context: null } })).status).toBe(200);
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].mascotIntro.script).toMatchObject({ context: ['Mira lo que viene.'], contextFrom: 'draft' });
+    // Back to the sticker look for this clip: the render is out of date again.
+    expect((await call('PATCH', url, { mascotIntro: { style: 'sticker' } })).status).toBe(200);
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0]).toMatchObject({ stale: true, mascotIntro: { effectiveStyle: 'sticker', script: null } });
+    expect((await call('PATCH', url, { mascotIntro: null })).status).toBe(200);
+    fs.writeFileSync(path.join(profilesDir, 'generic.yaml'), genericProfile);
+    ttsCalls.length = 0; // the Animations studio test counts its own calls
+  }, 120_000);
+
+  it('intro preset: offered, picked per clip with its length, validated and logged; nothing to show without words', async () => {
+    const url = `/api/videos/${videoId}/clips/${clipId}`;
+    const list = (await call('GET', `/api/videos/${videoId}/clips`)).body;
+    expect(list.introAnimPresets.map((p: { name: string; label: string }) => `${p.name}:${p.label}`)).toEqual(['retencion:Intro retención']);
+    expect(list.defaults.introAnim.preset).toBe('none');
+    expect(list.clips[0].introAnim).toMatchObject({ preset: null, duration: null, effective: 'none', planned: null });
+    for (const bad of [{ preset: 'nope' }, { duration: 0.5 }, { duration: 5 }, { colour: 'red' }, ['preset']]) {
+      expect((await call('PATCH', url, { introAnim: bad })).status).toBe(400);
+    }
+    expect((await call('PATCH', url, { introAnim: { preset: 'retencion', duration: 2.5 } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.introAnim).toEqual({ preset: 'retencion', duration: 2.5 });
+    const on = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    // The test video is a beep with no transcript: the preset is on, but there is nothing to animate.
+    expect(on.introAnim).toMatchObject({ preset: 'retencion', duration: 2.5, effective: 'retencion', planned: null });
+    expect((await call('POST', `${url}/intro-anim-preview`, {})).status).toBe(409);
+    const fb = fs.readFileSync(path.join(workDir, videoId, 'feedback.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(fb[fb.length - 1].changes.introAnim).toEqual([null, { preset: 'retencion', duration: 2.5 }]);
+    expect((await call('PATCH', url, { introAnim: { duration: null } })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.introAnim).toEqual({ preset: 'retencion' });
+    expect((await call('PATCH', url, { introAnim: null })).status).toBe(200);
+    expect(readClipsDoc(path.join(workDir, videoId)).clips[0]!.introAnim).toBeUndefined();
+  });
+
+  it('animations studio: a reel from a clip, edited, previewed, voiced per line, rendered and exported', async () => {
+    const waitReel = async (id: string) => {
+      for (let i = 0; i < 600; i++) {
+        const j = ((await call('GET', '/api/jobs')).body as Array<{ id: string; state: string }>).find((x) => x.id === id) as any;
+        if (j && j.state !== 'running' && j.state !== 'queued') return j;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      throw new Error('reel job did not finish');
+    };
+    const setup = await call('GET', '/api/reels/setup');
+    const anime = setup.body.brands.find((b: { id: string }) => b.id === 'ingenio-empresario-anime');
+    expect(anime.poses).toEqual(expect.arrayContaining(['hook', 'thinking', 'cta']));
+    expect(anime.palette).toMatchObject({ ink: '#161616', accent: '#F7A21B' });
+    expect(setup.body.engines.elevenlabs).toMatchObject({ key: true, keyName: 'ELEVENLABS_API_KEY' });
+    expect(JSON.stringify(setup.body)).not.toContain('test-key');
+    expect((await call('GET', '/api/reels/voices?engine=elevenlabs')).body[0]).toMatchObject({ id: 'voice1', name: 'Narrador', labels: 'premade · spanish' });
+    // Spanish: Spain voices only (a bare "spanish" accent doesn't say Spain; the library's es-ES one does).
+    expect((await call('GET', '/api/reels/voices?engine=elevenlabs&lang=es')).body).toEqual([expect.objectContaining({ id: 'libes1', source: 'library' })]);
+    expect((await call('GET', '/api/reels/voices?engine=elevenlabs&lang=../x')).status).toBe(400);
+
+    // From the clip: its hook opens, a comment CTA closes (this tone-only video has no transcript).
+    expect((await call('POST', '/api/reels/draft', { from: 'clip', videoId, clipId })).status).toBe(409);
+    const d = await call('POST', '/api/reels/draft', { from: 'clip', videoId, clipId, transcript: false });
+    expect(d.status).toBe(201);
+    const s = d.body.script;
+    expect(s.lines).toHaveLength(2);
+    expect(s.lines[1]).toMatchObject({ flash: true, cards: [{ type: 'comment' }] });
+    expect(d.body.summary).toMatchObject({ id: s.id, render: null, exported: null });
+
+    // Edited in the panel: a stat card, an ElevenLabs voice, no project (exports to "No project").
+    const script = {
+      ...s,
+      project: null,
+      titles: ['Mi [reel] de prueba'],
+      tts: { engine: 'elevenlabs', voice: 'voice1', speed: 1 },
+      tail: 0.3,
+      lines: [{ text: 'Una [lavandería] cuesta 60.000 euros.', pose: 'hook', cards: [{ type: 'stat', value: '60k€', label: '// inversión' }] }, s.lines[1]],
+    };
+    expect((await call('PUT', `/api/reels/${s.id}`, { script: { ...script, id: 'other' } })).status).toBe(400);
+    expect((await call('PUT', `/api/reels/${s.id}`, { script: { ...script, lines: [] } })).status).toBe(400);
+    const saved = await call('PUT', `/api/reels/${s.id}`, { script });
+    expect(saved.status).toBe(200);
+    expect(saved.body.voice).toMatchObject({ engine: 'elevenlabs', lines: [false, false], missing: 2 });
+    expect(fs.readFileSync(path.join(root, 'reels', `${s.id}.yaml`), 'utf8')).toContain('60k€');
+
+    // Quick still: free, estimated timing until the voice exists.
+    const pv = await call('POST', '/api/reels/preview', { script, t: 0.5 });
+    expect(pv.status).toBe(200);
+    expect(pv.body.image).toMatch(/^data:image\/jpeg;base64,/);
+    expect(pv.body.timeline.source).toBe('estimate');
+    expect(pv.body.notes.join(' ')).toMatch(/voice not generated for 2 lines/);
+    expect(ttsCalls).toHaveLength(0);
+
+    // Voice job (in /api/jobs): one request per line; then the preview uses the voice's timing.
+    const vj = await call('POST', `/api/reels/${s.id}/voice`);
+    expect(vj.status).toBe(202);
+    expect(vj.body).toMatchObject({ kind: 'reel', stage: 'voice', reelId: s.id, videoId: null });
+    expect((await waitReel(vj.body.id)).state).toBe('done');
+    expect(ttsCalls).toHaveLength(2);
+    expect((await call('POST', '/api/reels/preview', { script, t: 0 })).body.timeline.source).toBe('tts');
+    expect((await fetch(`${base}/reel-media/${s.id}/line/0.wav`)).headers.get('content-type')).toBe('audio/wav');
+    // One line edited: only that one needs speaking again.
+    script.lines[0] = { ...script.lines[0]!, text: 'Una [lavandería] cuesta 80.000 euros.' };
+    expect((await call('PUT', `/api/reels/${s.id}`, { script })).body.voice).toMatchObject({ lines: [false, true], missing: 1 });
+
+    // Render job: speaks the edited line, renders, exports with the naming rule ({n}- variation).
+    const rj = await call('POST', `/api/reels/${s.id}/render`, {});
+    expect(rj.status).toBe(202);
+    const done = await waitReel(rj.body.id);
+    expect(done.state, done.error).toBe('done');
+    expect(ttsCalls).toHaveLength(3);
+    expect(done.reel.exported.name).toBe('1- Mi reel de prueba');
+    expect(fs.existsSync(path.join(root, 'exports', 'No project', 'reels', '1- Mi reel de prueba.mp4'))).toBe(true);
+    expect((await fetch(base + done.reel.mp4, { method: 'HEAD' })).status).toBe(200);
+    const row = (await call('GET', '/api/reels')).body.find((r: { id: string }) => r.id === s.id);
+    expect(row).toMatchObject({ voice: 'tts', stale: false, exported: { n: 1 }, render: { timing: 'tts' } });
+
+    // Archive: the script leaves the list, nothing is deleted.
+    expect((await call('POST', `/api/reels/${s.id}/archive`)).status).toBe(200);
+    expect((await call('GET', `/api/reels/${s.id}`)).status).toBe(404);
+    expect(fs.existsSync(path.join(root, 'reels', 'archive', `${s.id}.yaml`))).toBe(true);
+  }, 180_000);
+
   it('uploads an approved clip to the connected accounts (fake platform API) and logs it', async () => {
     const accounts = await call('GET', '/api/publish/accounts');
     expect(accounts.body.map((a: { platform: string; connected: boolean }) => [a.platform, a.connected])).toEqual([
@@ -480,6 +890,27 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     expect(c).toMatchObject({ status: 'approved', title: 'Beep!' });
   }, 60_000);
 
+  it('card banner: a hand-written banner is saved as a hook example; the preview shows the highlight', async () => {
+    const reframe = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].reframe ?? null;
+    await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { reframe: 'blur_pad' }); // the card layout
+    const before = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(before.effective).toMatchObject({ card: true, banner: before.title, bannerColor: '#FFD400' });
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { banner: 'x'.repeat(201) })).status).toBe(400);
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { banner: 'Así suena un pitido de [30 segundos]' })).status).toBe(200);
+    const after = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0];
+    expect(after).toMatchObject({ banner: 'Así suena un pitido de [30 segundos]', stale: true });
+    const ex = (await call('GET', '/api/hook-examples')).body;
+    expect(ex[0]).toMatchObject({ videoId, clipId, banner: 'Así suena un pitido de [30 segundos]', clipTitle: after.title });
+    expect((await call('GET', `/api/banner-preview?text=${encodeURIComponent('Gané 15.000 dólares en un año')}`)).body).toEqual([
+      { text: 'Gané ', hi: false },
+      { text: '15.000 dólares', hi: true },
+      { text: ' en un año', hi: false },
+    ]);
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { banner: null })).status).toBe(200);
+    expect((await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].banner).toBeUndefined();
+    await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { reframe });
+  });
+
   it('stock search: needs a transcript; pending clips are listed, previewable and reviewed', async () => {
     expect((await call('GET', `/api/videos/${videoId}/clips/${clipId}/stock-terms`)).status).toBe(409); // test video: no transcript
     expect((await call('POST', `/api/videos/${videoId}/clips/${clipId}/stock-search`, { terms: [{ word: 'x' }] })).status).toBe(409);
@@ -564,5 +995,15 @@ describe.skipIf(!ffmpeg || !ffprobe)('review API', () => {
     } finally {
       await call('POST', `/api/videos/${videoId}/project`, { project: null });
     }
+  });
+
+  it('motion studio: jobs list, validation, cancel/delete of unknown ids, media path checks', async () => {
+    expect((await call('GET', '/api/motions/jobs')).body).toEqual([]);
+    expect((await call('POST', '/api/motions', { prompt: 'hi' })).status).toBe(400);
+    expect((await call('POST', '/api/motions/jobs/mnope/cancel')).status).toBe(404);
+    expect((await call('DELETE', '/api/motions/no-such-loop')).status).toBe(404);
+    expect((await fetch(`${base}/motion-media/..%2F..%2Fpackage.json/loop.mp4`)).status).toBe(404);
+    const clipId = (await call('GET', `/api/videos/${videoId}/clips`)).body.clips[0].id;
+    expect((await call('PATCH', `/api/videos/${videoId}/clips/${clipId}`, { splitMotion: 'no-such-loop' })).status).toBe(400);
   });
 });

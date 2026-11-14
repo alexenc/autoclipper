@@ -1,0 +1,75 @@
+# Explainer reel script (src/reel.ts), rendered with: npm run clipper -- reel lavanderias-3
+# Hookmaster option 3 "¿Negocio o trabajo?" (hook_ad3de5d0). Visual cues mapped to the template's cards by the developer.
+id: lavanderias-3
+language: es
+project: eric-ponce
+titles:
+  - "[60-80k€] y [4-5 años]: ¿una lavandería es negocio o [trabajo]?"
+  - "Apunta: [lavandería], [60-80k€] y la recuperas en [4-5 años]"
+brand: ingenio-empresario-anime
+music: chilllofir-loop.ogg
+wpm: 170
+lines:
+  - text: …[60.000, 80.000 euros] y [4 o 5 años] para recuperarlo.
+    pose: surprised
+    cards:
+      - { type: stat, label: "// inversión", value: "60-80k€", icon: euro }
+      - { type: stat, label: "// la recuperas en", value: "4-5", unit: años, icon: calendar }
+  - text: Así son las cuentas de una [lavandería].
+    pose: point
+    cards:
+      - { type: phone, label: "lavandería", text: "LAS CUENTAS", screen: accent }
+  - text: Y te enseño si de verdad [salen].
+    pose: thinking
+    big: "¿[SALEN]?"
+    keep: true
+  - text: Primero, pensarás que es [mucho dinero].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "1 PRIMERO", label: "pensarás que", text: "es mucho dinero" }
+  - text: Pero es una inversión de [60 a 80.000], no de millones.
+    pose: point
+    keep: true
+    cards:
+      - { type: stat, label: "// no son millones", value: "60-80k€", icon: euro, chart: bars }
+  - text: Segundo, pensarás que tardarás [demasiado] en verlo de vuelta.
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "2 SEGUNDO", label: "pensarás que", text: "tardarás demasiado" }
+  - text: Pero en [4 o 5 años] lo has recuperado.
+    pose: fistpump
+    keep: true
+    cards:
+      - { type: stat, label: "// recuperado en", value: "4-5", unit: años, icon: calendar, chart: bars, badge: RETORNO }
+  - text: Tercero, pensarás que el número que importa es el [dinero].
+    pose: thinking
+    qmarks: true
+    cards:
+      - { type: bubble, tag: "3 TERCERO", label: "pensarás que", text: "lo que importa es el dinero" }
+  - text: Pues no. Es [otro].
+    pose: shock
+    big: "ES [OTRO]"
+  - text: Alguien tiene que abrirla [cada mañana].
+    pose: surprised
+    cards:
+      - { type: timeline, label: "// alguien tiene que abrirla", items: [L, M, X, J, V, S, D], badge: CADA MAÑANA }
+  - text: Cada mañana, durante esos [4 o 5 años].
+    pose: awkward
+    keep: true
+    cards:
+      - { type: stat, label: "// cada mañana durante", value: "4-5", unit: años, icon: clock }
+  - text: Entonces, ¿esto es un [negocio] o un [trabajo]?
+    pose: thinking
+    flash: true
+    big: "¿NEGOCIO O [TRABAJO]?"
+  - text: Comenta [NEGOCIO] o [TRABAJO].
+    pose: point
+    cards:
+      - { type: comment, value: "NEGOCIO", items: ["NEGOCIO", "TRABAJO", "negocio, claro"] }
+  - text: Porque las cuentas son estas.
+    pose: celebrate
+    cards:
+      - { type: stat, label: "// inversión", value: "60-80k€", icon: euro }
+      - { type: stat, label: "// la recuperas en", value: "4-5", unit: años, icon: calendar }

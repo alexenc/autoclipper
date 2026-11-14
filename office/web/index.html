@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Office</title>
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">🏢 The Office <small>clipper team</small></div>
+    <span id="officeState" class="state-chip">connecting…</span>
+    <div class="controls" role="group" aria-label="Office controls">
+      <button id="pauseBtn" class="btn" title="Finish what is running, start nothing new">⏸ Pause all</button>
+      <button id="stopBtn" class="btn danger" title="Stop every agent right now">⏹ Stop all</button>
+      <button id="resumeBtn" class="btn primary" hidden>▶ Resume</button>
+    </div>
+    <div class="usage" id="usage" title="Your Claude plan's usage, as reported by Claude Code">
+      <span>Plan</span>
+      <div class="meter"><div id="usageBar"></div></div>
+      <span id="usageText">–</span>
+    </div>
+    <button id="pingBtn" class="btn ghost" title="Desktop notifications when an agent needs you or finishes">🔔 Pings off</button>
+    <a class="btn ghost" href="http://localhost:8765" target="_blank" rel="noopener">✂ Clipper</a>
+  </header>
+
+  <main class="main">
+    <section class="stage" aria-label="The office">
+      <div class="stage-inner">
+        <div class="board">
+          <canvas id="office" width="640" height="216" aria-label="Pixel office with the manager, analytics room, hook lab, dev room and art studio"></canvas>
+          <div id="overlay" class="overlay"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="inbox" class="on">Inbox <span id="inboxCount" class="count" hidden></span></button>
+        <button role="tab" data-tab="brain">Brain</button>
+        <button role="tab" data-tab="tasks">Tasks</button>
+        <button role="tab" data-tab="log">Log</button>
+        <button role="tab" data-tab="agent" id="agentTab" hidden>Agent</button>
+      </nav>
+
+      <div class="tab" id="tab-inbox">
+        <div id="inboxList"></div>
+        <details class="answered"><summary>Answered</summary><div id="answeredList"></div></details>
+      </div>
+
+      <div class="tab" id="tab-brain" hidden>
+        <div class="brain-actions">
+          <button id="addClipBtn" class="btn primary">＋ Add clip stats</button>
+          <button id="importBtn" class="btn">Paste a sheet / CSV</button>
+        </div>
+        <p class="muted small">Every clip you add goes to the analyst, who updates the team's insights. Screenshots of the analytics pages work too.</p>
+        <h3>Insights <small id="insCount"></small></h3>
+        <div id="insightList"></div>
+        <h3>Clips <small id="clipCount"></small></h3>
+        <div id="clipList"></div>
+        <h3>Hooks <small id="hookCount"></small></h3>
+        <div id="hookList"></div>
+        <h3>Research</h3>
+        <div id="researchList"></div>
+      </div>
+
+      <div class="tab" id="tab-tasks" hidden><div id="taskList"></div></div>
+      <div class="tab" id="tab-log" hidden><div id="logList" class="log"></div></div>
+      <div class="tab" id="tab-agent" hidden><div id="agentCard"></div></div>
+    </aside>
+  </main>
+
+  <footer class="bottom">
+    <div class="chat">
+      <div id="attachStrip" class="attach-strip" hidden aria-label="Attached files"></div>
+      <form id="cmdForm" class="cmd">
+        <label class="btn attach-btn" title="Attach screenshots, CSV, PDF… (or drag them anywhere, or paste with Ctrl+V)">📎<input id="attachInput" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.csv,.tsv,.txt,.md,.json" hidden></label>
+        <input id="cmd" type="text" autocomplete="off" placeholder="Tell Pedro (manager) what you need… @analyst, @hooks or @dev to talk to one directly. Drop screenshots or CSVs here" aria-label="Instruction for the office">
+        <button class="btn primary" type="submit">Send</button>
+      </form>
+    </div>
+    <div id="ticker" class="ticker" aria-live="polite"></div>
+    <div id="counts" class="counts"></div>
+  </footer>
+
+  <dialog id="clipDialog" class="dialog">
+    <form id="clipForm" method="dialog">
+      <h2>Add clip stats</h2>
+      <div class="grid2">
+        <label>Platform
+          <select name="platform"><option value="youtube">YouTube Shorts</option><option value="tiktok">TikTok</option><option value="instagram">Instagram Reels</option><option value="other">Other</option></select>
+        </label>
+        <label>Project <input name="project" type="text" placeholder="Reental, FITNESS…"></label>
+      </div>
+      <label>Title * <input name="title" type="text" required maxlength="200"></label>
+      <label>Hook <small>(first line / on-screen opening)</small> <input name="hook" type="text" maxlength="300"></label>
+      <div class="grid2">
+        <label>Link <input name="url" type="url" placeholder="https://"></label>
+        <label>Posted <input name="postedAt" type="date"></label>
+      </div>
+      <fieldset>
+        <legend>Numbers <small>(fill what the platform shows; 12.3k and 45% are fine)</small></legend>
+        <div class="grid3" id="metricFields"></div>
+      </fieldset>
+      <label>Notes <textarea name="notes" rows="2" placeholder="Anything you noticed: when it died, comments, what was different…"></textarea></label>
+      <label>Analytics screenshots <input name="shots" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Add and analyze</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="importDialog" class="dialog">
+    <form id="importForm" method="dialog">
+      <h2>Paste a sheet or CSV</h2>
+      <p class="muted small">First row = column names. Recognized: title, platform, hook, url, project, date, length, views, average percentage viewed, viewed vs swiped away, average view duration, watched full video, likes, comments, shares, saves, subscribers gained, notes (English or Spanish names). Copying straight from Google Sheets / Excel works.</p>
+      <div class="grid2">
+        <label>Platform for all rows <select name="platform"><option value="">From the sheet</option><option value="youtube">YouTube Shorts</option><option value="tiktok">TikTok</option><option value="instagram">Instagram Reels</option></select></label>
+        <label>Project <input name="project" type="text"></label>
+      </div>
+      <textarea name="csv" rows="10" placeholder="title,views,average percentage viewed,viewed vs swiped away&#10;Si se alarga…,412,38%,61%"></textarea>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Import and analyze</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="dropZone" class="drop-zone" hidden><div>📎 Drop screenshots, CSVs or PDFs to attach them to your message</div></div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

@@ -11,7 +11,9 @@ export const CONTENT_TYPES: Record<string, string> = {
   '.webm': 'video/webm',
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.ass': 'text/plain; charset=utf-8',
@@ -47,6 +49,22 @@ export class HttpError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * Whether a request may change things on a local server listening on `port`. Any website open
+ * in the browser can send a "simple" cross-site POST (text/plain, no preflight) to 127.0.0.1, and
+ * readJsonBody parses it regardless of content type; so writes must come from our own page.
+ * Reads (GET/HEAD) always pass. Browsers send Origin on every non-GET fetch, so when it's there
+ * it must be this server; when it's missing (curl, Node, the CLI) Sec-Fetch-Site, if sent, must
+ * say the request didn't come from another site.
+ */
+export function isSameOriginWrite(req: http.IncomingMessage, port: number): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  const origin = req.headers.origin;
+  if (origin !== undefined) return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
+  const site = req.headers['sec-fetch-site'];
+  return site === undefined || site === 'same-origin' || site === 'none';
 }
 
 /** Resolve `rel` under `base`, refusing anything that escapes it. */

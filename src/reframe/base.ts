@@ -35,7 +35,17 @@ export interface ClipRange {
 
 /** `filter` graphs read `[0:v]` and must output `[v]` at OUT_W x OUT_H. */
 export type ReframePlan =
-  | { kind: 'filter'; strategy: string; filtergraph: string; motion?: { enabled: boolean; segments: Array<{ t: number; zoom: number }> } }
+  | {
+      kind: 'filter';
+      strategy: string;
+      filtergraph: string;
+      motion?: { enabled: boolean; segments: Array<{ t: number; zoom: number }> };
+      /** Card layout: where the video sits (banner, captions, brand and B-roll go around / inside it). */
+      card?: { x: number; y: number; w: number; h: number };
+      /** Split layout: why (burned-in text found, or chosen), the face centre used for the crop and the image below. */
+      split?: { reason: string; cx: number; image: string | null; tracked?: boolean };
+      stats?: Record<string, number>;
+    }
   | {
       kind: 'crop';
       strategy: string;

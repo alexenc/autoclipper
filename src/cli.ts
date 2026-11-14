@@ -57,10 +57,14 @@ const program = new Command()
 
 program
   .command('doctor')
-  .description('show detected tools, GPU and encoders')
+  .description('check the install: detected tools, GPU, encoders and optional features, with a fix for each gap')
   .action(async () => {
     const caps = await startup(false);
-    if (!caps.ffmpeg || !caps.ffprobe) process.exitCode = 1;
+    loadEnv(); // feature keys (stock, uploads, voice); only "set"/"not set" is printed
+    const [{ checkHealth }, { printHealth }] = await Promise.all([import('./health.js'), import('./ui.js')]);
+    const health = checkHealth(caps, process.env);
+    printHealth(health);
+    if (!health.ok) process.exitCode = 1;
   });
 
 program
@@ -330,12 +334,96 @@ program
   });
 
 program
+  .command('analytics-password')
+  .description("print the analytics extension's upload password (created in .secrets/ on first use) to paste in the extension's Options")
+  .action(async () => {
+    const { ANALYTICS_TOKEN_FILE, loadOrCreateToken } = await import('./analytics_upload.js');
+    console.log(loadOrCreateToken(ANALYTICS_TOKEN_FILE));
+    console.log(chalk.dim(`paste this in the extension's Options (stored in ${path.relative(ROOT, ANALYTICS_TOKEN_FILE)})`));
+  });
+
+program
+  .command('mascot <brand>')
+  .description("render a brand's mascot (brands/<brand>/mascot/mascot.js): every pose as a transparent loop + PNG, and a contact sheet")
+  .action(async (brand: string) => {
+    const caps = await startup(true);
+    const { renderMascot, mascotPaths } = await import('./mascot.js');
+    const results = await renderMascot(requireTool(caps, 'ffmpeg'), brand, { onPose: (p) => console.log(chalk.dim(`rendering ${p}…`)) });
+    for (const r of results) {
+      const warn = r.blank ? chalk.red(' BLANK: the pose does not move') : r.seam > 2 ? chalk.yellow(` seam ${r.seam}: t=0 and t=1 differ, the loop jumps`) : '';
+      console.log(`${r.pose.padEnd(12)} ${r.seconds}s  seam ${r.seam}${warn}`);
+    }
+    console.log(`contact sheet: ${path.relative(ROOT, mascotPaths(brand).sheet)}`);
+  });
+
+program
+  .command('reel <script>')
+  .description('render an explainer reel (graphics + mascot + voice, no footage) from a script (profiles/reels/<id>.yaml) and export it with its transcript')
+  .option('--no-export', 'only render into work/reels/<id>/')
+  .action(async (script: string, opts: { export: boolean }) => {
+    const caps = await startup(true);
+    loadEnv(); // TTS keys (ELEVENLABS_API_KEY / GEMINI_API_KEY) for scripts with `tts`
+    const { exportReel, loadReelScript, renderReel, REELS_DIR } = await import('./reel.js');
+    const file = fs.existsSync(script) ? script : path.join(REELS_DIR, script.endsWith('.yaml') ? script : `${script}.yaml`);
+    const s = loadReelScript(file);
+    const whisper = caps.whisper ? { cli: caps.whisper.cli, modelPath: caps.whisper.model } : null;
+    let last = -1;
+    const r = await renderReel(s, { ffmpeg: requireTool(caps, 'ffmpeg'), ffprobe: caps.ffprobe ? requireTool(caps, 'ffprobe') : null, whisper }, path.join(WORK_DIR, 'reels', s.id), {
+      onProgress: (f) => {
+        const pct = Math.floor(f * 10) * 10;
+        if (pct !== last) console.log(chalk.dim(`rendering ${pct}%…`));
+        last = pct;
+      },
+    });
+    console.log(`${chalk.green('✓')} ${path.relative(ROOT, r.mp4)} (${r.timeline.duration.toFixed(1)} s, timing: ${r.timeline.source})`);
+    for (const n of r.notes) console.log(chalk.yellow(`  note: ${n}`));
+    if (!opts.export) return;
+    const e = exportReel({ render: r, script: s });
+    for (const f of e.files) console.log(`${chalk.green('✓')} ${path.relative(ROOT, f)}`);
+  });
+
+program
+  .command('watch <video>')
+  .description('turn a video into stills, a contact sheet and a timed transcript (work/watch/), so the office agents can "watch" it')
+  .option('--frames <n>', 'how many stills (4-24)', '12')
+  .action(async (video: string, opts: { frames: string }) => {
+    const caps = await startup(true);
+    const { watchVideo } = await import('./watch.js');
+    const whisper = caps.whisper ? { cli: caps.whisper.cli, modelPath: caps.whisper.model } : null;
+    const r = await watchVideo(video, { ffmpeg: requireTool(caps, 'ffmpeg'), ffprobe: requireTool(caps, 'ffprobe'), whisper }, { frames: Number(opts.frames), onStep: (s) => console.log(chalk.dim(`${s}…`)) });
+    console.log(fs.readFileSync(r.summary, 'utf8'));
+  });
+
+program
+  .command('virality <video>')
+  .description('score a clip\'s viral potential (0-100, sub-scores and fixes) with the Virality Predictor skill, via Claude Code')
+  .option('--platform <p>', 'tiktok, shorts, instagram, linkedin or x', 'tiktok')
+  .option('--title <t>', 'the planned title, to score with the clip')
+  .action(async (video: string, opts: { platform: string; title?: string }) => {
+    loadEnv();
+    const { PLATFORMS, predictVirality } = await import('./virality.js');
+    const { findClaudeCode } = await import('./claude_code.js');
+    if (!(PLATFORMS as readonly string[]).includes(opts.platform)) throw new ConfigError(`--platform must be one of ${PLATFORMS.join(', ')}`);
+    const bin = findClaudeCode();
+    if (!bin) throw new ConfigError('Claude Code was not found: install it or set CLAUDE_CODE_BIN in .env');
+    const caps = await startup(true);
+    const { watchVideo } = await import('./watch.js');
+    const whisper = caps.whisper ? { cli: caps.whisper.cli, modelPath: caps.whisper.model } : null;
+    console.log(chalk.dim('watching…'));
+    const watched = await watchVideo(video, { ffmpeg: requireTool(caps, 'ffmpeg'), ffprobe: requireTool(caps, 'ffprobe'), whisper });
+    console.log(chalk.dim('scoring…'));
+    const r = await predictVirality(bin, watched, opts.platform as (typeof PLATFORMS)[number], { title: opts.title });
+    console.log(r.report);
+    console.log(chalk.dim(`\nsaved: ${r.file}`));
+  });
+
+program
   .command('serve')
   .description('review UI: pick a video, process it, review/approve/reject/nudge/re-render clips')
   .option('--port <n>', 'port', '8765')
   .action(async (opts: { port: string }) => {
+    loadEnv(); // before detection, so tool paths in .env count; also upload credentials and stock keys
     const caps = await startup(program.opts().quiet);
-    loadEnv(); // upload credentials (YOUTUBE_*, TIKTOK_*) and stock keys
     const { startReviewServer } = await import('./review/server.js');
     const { port } = await startReviewServer({
       videosDir: VIDEOS_DIR,
@@ -344,6 +432,9 @@ program
       ffmpeg: requireTool(caps, 'ffmpeg'),
       ffprobe: requireTool(caps, 'ffprobe'),
       port: Number(opts.port),
+      // Animations studio: times a reel's voice when the TTS engine gives no word times.
+      whisper: caps.whisper ? { cli: caps.whisper.cli, modelPath: caps.whisper.model } : null,
+      capabilities: caps, // GET /api/health, without re-probing
     });
     console.log(`${chalk.green('✓')} review UI at http://localhost:${port}  (Ctrl+C to stop)`);
   });
