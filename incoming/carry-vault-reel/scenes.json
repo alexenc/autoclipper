@@ -1,0 +1,143 @@
+{
+  "title": "Multichain Carry Vault, since inception",
+  "aspect_ratio": "9:16",
+  "resolution": [
+    1080,
+    1920
+  ],
+  "language": "en",
+  "total_seconds": 74,
+  "scenes": [
+    {
+      "scene": 1,
+      "title": "Hook",
+      "duration_seconds": 5,
+      "voice_over": "Bitcoin fell almost thirty percent in two days. Our vault came out with more Bitcoin.",
+      "on_screen_text": [
+        "BTC −28.9% in 45 hours",
+        "Vault +6.0% in BTC"
+      ],
+      "visual": "`assets/chart-share-vs-wbtc.png`. Start zoomed in on the red crash, then pull out to the green line above 100.",
+      "images": [
+        "assets/chart-share-vs-wbtc.png"
+      ]
+    },
+    {
+      "scene": 2,
+      "title": "What it is",
+      "duration_seconds": 9,
+      "voice_over": "This is the Reental multichain carry vault. You deposit Bitcoin. The vault borrows dollars against it on Aave, on Ethereum, and lends them on RNT Lend, on Polygon, at a higher rate.",
+      "on_screen_text": [
+        "Deposit WBTC",
+        "Borrow USDT on Aave · Ethereum",
+        "Lend on RNT Lend · Polygon"
+      ],
+      "visual": "`assets/MainTop.png` (live vault page mockup). Slow scroll down to the \"Where the money is\" panel.",
+      "images": [
+        "assets/MainTop.png"
+      ]
+    },
+    {
+      "scene": 3,
+      "title": "Steady carry",
+      "duration_seconds": 7,
+      "voice_over": "From launch on November seventeenth, it earned quietly. Plus zero point three five percent by December fourth. About seven percent a year, paid in Bitcoin.",
+      "on_screen_text": [
+        "Live since 17 Nov 2026",
+        "+0.35% by 4 Dec",
+        "≈7% a year, in BTC"
+      ],
+      "visual": "`assets/chart-share-vs-wbtc.png`. Crop to the flat green line from 17 Nov to 3 Dec.",
+      "images": [
+        "assets/chart-share-vs-wbtc.png"
+      ]
+    },
+    {
+      "scene": 4,
+      "title": "The crash",
+      "duration_seconds": 9,
+      "voice_over": "Then Bitcoin dropped twenty-eight point nine percent in forty-five hours. Our loan-to-value climbed to seventy-six percent. Liquidation starts at eighty-five.",
+      "on_screen_text": [
+        "BTC −28.9% in 45 h",
+        "LTV peak 76.29%",
+        "Liquidation at 85%"
+      ],
+      "visual": "`assets/chart-ltv.png`. Push in on the \"Peak 76.29%\" marker.",
+      "images": [
+        "assets/chart-ltv.png"
+      ]
+    },
+    {
+      "scene": 5,
+      "title": "No liquidity",
+      "duration_seconds": 7,
+      "voice_over": "The normal fix brings dollars back from Polygon. But RNT Lend had zero dollars free to withdraw.",
+      "on_screen_text": [
+        "RNT Lend: 0 USDT0 free of 7.42M"
+      ],
+      "visual": "`assets/Main.png`. Crop to the Polygon card with the red \"0 free\" warning banner.",
+      "images": [
+        "assets/Main.png"
+      ]
+    },
+    {
+      "scene": 6,
+      "title": "The emergency path",
+      "duration_seconds": 11,
+      "voice_over": "So we used the emergency path. It runs entirely on Ethereum. A flash loan repays the debt first, then sells a slice of Bitcoin to cover it. We did it twice. Each time, back to sixty percent. Total gas: under one thousandth of an ether.",
+      "on_screen_text": [
+        "① 4 Dec: LTV 75.8% → 60%",
+        "② 5 Dec: LTV 69.7% → 60%",
+        "Gas < 0.001 ETH"
+      ],
+      "visual": "`assets/chart-ltv.png`. Highlight the two numbered dashed lines in turn. Optional: overlay the two Etherscan transaction pages (links below).",
+      "images": [
+        "assets/chart-ltv.png"
+      ]
+    },
+    {
+      "scene": 7,
+      "title": "The result",
+      "duration_seconds": 11,
+      "voice_over": "We were never liquidated. And because the vault held dollars through the fall, it came out ahead. One share went from one point zero zero zero zero to one point zero five nine eight Bitcoin. Plus six percent in Bitcoin, while Bitcoin fell thirty point seven percent.",
+      "on_screen_text": [
+        "Never liquidated",
+        "1.0000 → 1.0598 WBTC per share",
+        "+6.0% in BTC · BTC −30.7%",
+        "In USD: vault −26.4% vs BTC −30.7%"
+      ],
+      "visual": "`assets/chart-share-vs-wbtc.png`. Full frame, with the green line and the \"Vault share price\" legend lit.",
+      "images": [
+        "assets/chart-share-vs-wbtc.png"
+      ]
+    },
+    {
+      "scene": 8,
+      "title": "What's next",
+      "duration_seconds": 10,
+      "voice_over": "Next, we're proposing a router that loops Reental real-estate tokens on RNT Lend with flash loans. One click in, one click out. It's a proposal, and it's waiting on lending liquidity.",
+      "on_screen_text": [
+        "Next: RWA leverage router",
+        "Proposal · not live"
+      ],
+      "visual": "`assets/Leverage.png`, then `assets/Deleverage.png` (mockups; amounts are illustrative).",
+      "images": [
+        "assets/Leverage.png",
+        "assets/Deleverage.png"
+      ]
+    },
+    {
+      "scene": 9,
+      "title": "Outro",
+      "duration_seconds": 5,
+      "voice_over": "Reental multichain carry vault. Stress-tested on-chain.",
+      "on_screen_text": [
+        "Multichain Carry Vault",
+        "Stress-tested on-chain",
+        "RNT Vaults"
+      ],
+      "visual": "RNT gradient end card (blue #004dff → green #97ff38 on black), logo centred.",
+      "images": []
+    }
+  ]
+}
